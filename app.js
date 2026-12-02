@@ -5,7 +5,7 @@
 'use strict';
 
 // ── 全域狀態 ──────────────────────────────────────────────
-const STATE = {
+const STATE = window.STATE = {
   currentScreen: 'home',
   currentRecord: null,      // 目前活躍的停車記錄
   photoDataUrl: null,       // 待上傳的照片 DataURL
@@ -244,57 +244,80 @@ function goBack() {
   showScreen('home');
 }
 
-/** 一鍵停車：立刻定位並寫入停車點，不進表單 */
-async function parkHere() {
-  if (!navigator.geolocation) {
+/**
+ * 記住停車。手動點按鈕，或下車判斷之後呼叫。
+ * options.isPinOptions 時可帶入已取得的高精度座標，避免再抓一次。
+ * 訊號好就不打開樓層窗；訊號弱由定位頁的車位欄位接手。
+ */
+async function parkHere(opts) {
+  const options = opts && opts.isPinOptions ? opts : {};
+  if (!options.position && !navigator.geolocation) {
     showToast('⚠️ 此裝置不支援定位功能', 'warning');
     return;
   }
 
   const btn = document.getElementById('btn-park');
-  if (btn.disabled) return;
-  btn.disabled = true;
-  btn.classList.add('is-locating');
+  if (btn && btn.disabled) return;
+  if (btn) {
+    btn.disabled = true;
+    btn.classList.add('is-locating');
+  }
 
-  let pos = null;
-  try {
-    pos = await readParkPosition();
-  } catch (err) {
-    showToast(geoErrorMessage(err), 'warning');
+  let pos = options.position || null;
+  if (!pos) {
+    try {
+      pos = await readParkPosition();
+    } catch (err) {
+      showToast(geoErrorMessage(err), 'warning');
+    }
   }
 
   if (!pos) {
-    btn.disabled = false;
-    btn.classList.remove('is-locating');
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove('is-locating');
+    }
+    if (typeof window.applyFixAccuracy === 'function') window.applyFixAccuracy(null);
     return;
   }
 
   try {
     await deactivateAll();
+    const vehicle = options.vehicle
+      || (typeof window.currentVehicleType === 'function' ? window.currentVehicleType() : 'car');
+    const accuracy = pos.coords && Number.isFinite(Number(pos.coords.accuracy))
+      ? Number(pos.coords.accuracy)
+      : null;
     const payload = {
-      vehicle_type: 'car',
+      vehicle_type: vehicle === 'car' ? 'car' : 'motorcycle',
       license_plate: '',
       parking_lot: '',
       floor: '',
       zone: '',
       spot_number: '',
+      meetup_time: '',
       notes: '',
       photo_url: '',
       latitude: pos.coords.latitude,
       longitude: pos.coords.longitude,
+      accuracy: accuracy,
+      address: '',
+      pin_source: options.source || 'manual',
       parked_at: Date.now(),
       is_active: true,
     };
     const saved = createRecord(payload);
-    showToast('✅ 已記下目前位置', 'success');
+    showToast(payload.pin_source === 'auto' ? '已自動記下停車位置' : '✅ 已記下目前位置', 'success');
     refreshHome();
-    openFloorPrompt(saved.id);
+    if (typeof window.onPinSaved === 'function') window.onPinSaved(saved, pos);
   } catch (err) {
     console.error(err);
     showToast('❌ 儲存失敗，請重試', 'error');
   } finally {
-    btn.disabled = false;
-    btn.classList.remove('is-locating');
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove('is-locating');
+    }
   }
 }
 
@@ -302,8 +325,10 @@ function openFloorPrompt(id) {
   STATE.floorPromptId = id;
   const input = document.getElementById('input-park-floor');
   const spotInput = document.getElementById('input-park-spot');
+  const meetupInput = document.getElementById('input-park-meetup');
   input.value = '';
   if (spotInput) spotInput.value = '';
+  if (meetupInput) meetupInput.value = '';
   document.getElementById('floor-modal').classList.remove('hidden');
   input.focus();
 }
@@ -319,11 +344,13 @@ function skipFloorPrompt() {
   const id = STATE.floorPromptId;
   if (id) {
     try {
-      patchRecord(id, { floor: '', spot_number: '' });
+      patchRecord(id, { floor: '', spot_number: '', meetup_time: '' });
       if (STATE.currentRecord && STATE.currentRecord.id === id) {
         STATE.currentRecord.floor = '';
         STATE.currentRecord.spot_number = '';
+        STATE.currentRecord.meetup_time = '';
       }
+      if (typeof window.syncMeetupTimeFromModal === 'function') window.syncMeetupTimeFromModal('');
     } catch (err) {
       console.error(err);
       showToast('❌ 儲存失敗，請重試', 'error');
@@ -338,6 +365,16 @@ function saveFloorPrompt(e) {
   const id = STATE.floorPromptId;
   const floor = normalizeFloor(document.getElementById('input-park-floor').value);
   const spot = normalizeSpot(document.getElementById('input-park-spot').value);
+  const meetupInput = document.getElementById('input-park-meetup');
+  let meetupTime = '';
+  let meetupInvalid = false;
+  if (meetupInput) {
+    const parsed = window.ParkingMeetup
+      ? window.ParkingMeetup.normalizeReturnTime(meetupInput.value)
+      : { ok: !meetupInput.value.trim(), value: '' };
+    if (!parsed.ok) meetupInvalid = true;
+    else meetupTime = parsed.value || '';
+  }
   if (!id) {
     closeFloorPrompt();
     return;
@@ -347,13 +384,19 @@ function saveFloorPrompt(e) {
     return;
   }
   try {
-    patchRecord(id, { floor: floor, spot_number: spot });
+    patchRecord(id, { floor: floor, spot_number: spot, meetup_time: meetupInvalid ? '' : meetupTime });
     if (STATE.currentRecord && STATE.currentRecord.id === id) {
       STATE.currentRecord.floor = floor;
       STATE.currentRecord.spot_number = spot;
+      STATE.currentRecord.meetup_time = meetupInvalid ? '' : meetupTime;
+    }
+    if (!meetupInvalid && typeof window.syncMeetupTimeFromModal === 'function') {
+      window.syncMeetupTimeFromModal(meetupTime);
     }
     closeFloorPrompt();
-    showToast(spot ? '✅ 已記下 ' + floor + '，車位 ' + spot : '✅ 已記下 ' + floor, 'success');
+    if (typeof window.renderPinCard === 'function') window.renderPinCard();
+    if (meetupInvalid) showToast('集合時間看不懂，已先記下樓層與車位', 'info');
+    else showToast(spot ? '✅ 已記下 ' + floor + '，車位 ' + spot : '✅ 已記下 ' + floor, 'success');
   } catch (err) {
     console.error(err);
     showToast('❌ 儲存失敗，請重試', 'error');
@@ -434,10 +477,12 @@ async function refreshHome() {
       stopDurationTimer();
       stopHomeDistanceUpdates();
     }
+    if (typeof window.renderPinCard === 'function') window.renderPinCard();
   } catch (e) {
     console.error(e);
     showPlaceholder();
     stopHomeDistanceUpdates();
+    if (typeof window.renderPinCard === 'function') window.renderPinCard();
   }
 }
 
@@ -463,6 +508,7 @@ function renderCurrentCard(r) {
   setCardInfo('card-floor', r.floor);
   setCardInfo('card-zone', r.zone);
   setCardInfo('card-spot', r.spot_number);
+  setCardInfo('card-meetup', r.meetup_time);
   const infoGrid = document.querySelector('#current-car-card .card-info-grid');
   if (infoGrid) {
     const anyInfo = [...infoGrid.querySelectorAll('.info-item')].some(el => !el.classList.contains('hidden'));
@@ -1231,8 +1277,9 @@ document.addEventListener('DOMContentLoaded', () => {
   bindSpeechVoices();
   showScreen('home');
   refreshHome();
+  if (typeof window.startParkingNext === 'function') window.startParkingNext();
 
-  // 每 30 秒自動刷新首頁
+  // 每 30 秒自動刷新找車頁
   setInterval(() => {
     if (STATE.currentScreen === 'find') refreshHome();
   }, 30000);

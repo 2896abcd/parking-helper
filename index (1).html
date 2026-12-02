@@ -4,12 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="google" content="notranslate" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>定位小幫手</title>
+  <title>停車小幫手</title>
 
   <!-- Google Fonts -->
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;900&display=swap" rel="stylesheet" />
   <!-- Font Awesome -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" />
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
 
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -36,42 +37,104 @@
       <button onclick="clearAllData(); toggleMenu()"><i class="fas fa-trash-alt"></i> 清除所有記錄</button>
     </div>
 
-    <!-- ===================== 畫面：首頁（兩個雙用途按鈕） ===================== -->
+    <!-- ===================== 畫面：定位 / 搜尋 ===================== -->
     <main id="screen-home" class="screen active">
-      <div class="home-decor" aria-hidden="true">
-        <svg class="home-pin" viewBox="0 0 32 42" focusable="false">
-          <path d="M16 1.8C8.8 1.8 3.2 7.3 3.2 14.3 3.2 23.4 16 40.2 16 40.2S28.8 23.4 28.8 14.3C28.8 7.3 23.2 1.8 16 1.8z" fill="#0284c7"/>
-          <circle cx="16" cy="14.2" r="4.6" fill="#f5f3ff"/>
-        </svg>
-        <svg class="home-car" viewBox="0 0 96 48" focusable="false">
-          <ellipse cx="48" cy="43" rx="32" ry="3.2" fill="#4f46e5"/>
-          <path d="M16 33.5v-4.2c0-1.4 1-2.6 2.4-2.8l10.2-1.2 7.4-9.2A6 6 0 0 1 41 13.5h20.2a6 6 0 0 1 4.8 2.4l8.2 10.2 9.2 1.1c1.6.2 2.8 1.6 2.8 3.2V33" fill="#4f46e5" fill-opacity=".12" stroke="#4f46e5" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
-          <path d="M39.2 17.2h19.4l5.6 8.2H33.8l5.4-8.2z" fill="#0284c7" fill-opacity=".28" stroke="#4f46e5" stroke-width="1.6" stroke-linejoin="round"/>
-          <circle cx="32" cy="34.2" r="6" fill="#f5f3ff" stroke="#4f46e5" stroke-width="2.4"/>
-          <circle cx="72" cy="34.2" r="6" fill="#f5f3ff" stroke="#4f46e5" stroke-width="2.4"/>
-          <circle cx="32" cy="34.2" r="2" fill="#4f46e5"/>
-          <circle cx="72" cy="34.2" r="2" fill="#4f46e5"/>
-        </svg>
+      <div class="tabbar" role="tablist">
+        <button type="button" id="tab-locate" class="tab" role="tab" aria-selected="true" aria-controls="panel-locate">📍 定位</button>
+        <button type="button" id="tab-search" class="tab" role="tab" aria-selected="false" aria-controls="panel-search">🔍 搜尋位置</button>
       </div>
-      <h1 class="home-title">定位小幫手</h1>
-      <div class="home-actions">
-        <div class="gate">
-          <button type="button" id="btn-park" class="gate-btn gate-park" onclick="parkHere()">
-            <span class="gate-label">停車定位</span>
-            <span class="gate-rule" aria-hidden="true"></span>
-            <span class="gate-sub">集合點定位</span>
+
+      <div id="panel-locate" role="tabpanel">
+        <h1 class="home-title">停車小幫手</h1>
+
+        <div class="pin-wrap">
+          <button type="button" id="btn-park" class="pin-btn" onclick="parkHere()">
+            <svg class="pin-glyph" viewBox="0 0 32 42" aria-hidden="true">
+              <path d="M16 1.8C8.8 1.8 3.2 7.3 3.2 14.3 3.2 23.4 16 40.2 16 40.2S28.8 23.4 28.8 14.3C28.8 7.3 23.2 1.8 16 1.8z" fill="#ffffff"/>
+              <circle cx="16" cy="14.2" r="4.6" fill="#6c63ff"/>
+            </svg>
+            <span class="gate-label">記住停車</span>
             <span class="gate-status">定位中</span>
           </button>
-          <button type="button" id="btn-find" class="gate-btn gate-find" onclick="showFind()">
-            <span class="gate-label">找車導航</span>
-            <span class="gate-rule" aria-hidden="true"></span>
-            <span class="gate-sub">集合點導航</span>
-          </button>
         </div>
-        <ol class="home-steps">
-          <li>按「停車定位」即可記下位置；<br>大樓停車可填樓層與車位編號。</li>
-          <li>回定位點時，導航預設為步行模式。</li>
-        </ol>
+
+        <div class="vehicle-pick" role="group" aria-label="這趟是機車或汽車">
+          <button type="button" id="veh-moto" class="vehicle-btn is-on" aria-pressed="true">機車</button>
+          <button type="button" id="veh-car" class="vehicle-btn" aria-pressed="false">汽車</button>
+        </div>
+        <p id="vehicle-note" class="vehicle-note">機車：下車步行約 2 分鐘後，會安靜記下位置。</p>
+
+        <section id="no-pin-hint" class="hint-card">
+          <p>按「記住停車」記下現在的位置。</p>
+        </section>
+
+        <section id="last-pin-card" class="pin-card hidden">
+          <p id="pin-card-title" class="pin-card-title">🏍 已記下</p>
+          <p id="pin-card-place" class="pin-card-place"></p>
+          <button type="button" id="btn-nav-back" class="btn btn-primary btn-full">導航回去</button>
+        </section>
+
+        <section id="indoor-slot" class="block hidden">
+          <h2>室內訊號較弱</h2>
+          <p class="block-note">請記下樓層與車位，比較好找。訊號好的時候這欄會隱藏。</p>
+          <label class="form-label" for="inline-floor">樓層</label>
+          <input id="inline-floor" class="form-input floor-input" type="text" inputmode="text" autocomplete="off" maxlength="8" placeholder="3、B2 或 -2" />
+          <label class="form-label" for="inline-spot">車位編號</label>
+          <input id="inline-spot" class="form-input floor-input" type="text" inputmode="numeric" autocomplete="off" maxlength="20" placeholder="1083" />
+          <button type="button" id="btn-save-slot" class="btn btn-primary btn-full">記下車位</button>
+        </section>
+
+        <section class="block" id="rewind-block">
+          <h2>⏪ 時間回推</h2>
+          <p class="block-note">行程中每 1 分鐘記一次位置，只留最近 2 小時，存在這支手機，不上傳。停下來就不再記。</p>
+          <div class="rewind-row">
+            <button type="button" class="rewind-btn" data-min="5">5分</button>
+            <button type="button" class="rewind-btn" data-min="10">10分</button>
+            <button type="button" class="rewind-btn" data-min="15">15分</button>
+            <button type="button" class="rewind-btn" data-min="30">30分</button>
+          </div>
+          <div id="rewind-result" class="hidden">
+            <p id="rewind-label" class="rewind-label"></p>
+            <div id="rewind-map" class="map-frame" role="img" aria-label="回推的位置"></div>
+            <button type="button" id="btn-rewind-nav" class="btn btn-primary btn-full">導航到這裡</button>
+          </div>
+        </section>
+
+        <section class="block" id="meetup-block">
+          <h2>🚩 集合點</h2>
+          <label class="form-label" for="meetup-time">回來時間</label>
+          <input id="meetup-time" class="form-input floor-input" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="用24小時制輸入" />
+          <div class="pair-row">
+            <button type="button" id="btn-meetup-here" class="btn btn-secondary">設在目前位置</button>
+            <button type="button" id="btn-meetup-park" class="btn btn-secondary">設在停車位置</button>
+          </div>
+          <p id="meetup-point-label" class="meetup-point">尚未設定集合點</p>
+          <button type="button" id="btn-meetup-save" class="btn btn-primary btn-full">設定集合</button>
+          <p id="meetup-countdown" class="countdown">設定回來的時間後，這裡會倒數。</p>
+          <button type="button" id="btn-meetup-nav" class="btn btn-navigate btn-full hidden">導航到集合點</button>
+          <button type="button" id="btn-meetup-clear" class="btn btn-secondary btn-full">清除集合點</button>
+          <p class="block-note">還有 15 分鐘時會提醒，並詢問要不要導航。網頁要開著這個畫面；鎖屏或關掉後，要等 Android App 才能在背景提醒。</p>
+        </section>
+      </div>
+
+      <div id="panel-search" class="search-panel hidden" role="tabpanel">
+        <h1 class="home-title">搜尋位置</h1>
+        <form id="search-form" class="search-form">
+          <label class="visually-hidden" for="search-query">地點</label>
+          <input id="search-query" class="form-input" type="search" placeholder="例如 台北車站" autocomplete="off" />
+          <button type="submit" id="search-submit" class="btn btn-primary">搜尋</button>
+        </form>
+        <ul id="search-results" class="search-results"></ul>
+        <div id="search-result" class="hidden">
+          <p id="search-result-name" class="search-result-name"></p>
+          <div id="search-map" class="map-frame" role="img" aria-label="搜尋結果地圖"></div>
+          <div class="pair-row">
+            <button type="button" id="btn-search-nav" class="btn btn-navigate">導航</button>
+            <button type="button" id="btn-search-save" class="btn btn-primary">存成釘選</button>
+          </div>
+        </div>
+        <h2 class="saved-heading">我的釘選</h2>
+        <ul id="saved-pin-list" class="saved-list"></ul>
       </div>
     </main>
 
@@ -129,6 +192,13 @@
               <div>
                 <span class="info-label">車位編號</span>
                 <span class="info-value" id="card-spot">—</span>
+              </div>
+            </div>
+            <div class="info-item">
+              <i class="fas fa-flag"></i>
+              <div>
+                <span class="info-label">集合時間</span>
+                <span class="info-value" id="card-meetup">—</span>
               </div>
             </div>
           </div>
@@ -419,6 +489,8 @@
         <p class="floor-hint">3 會記成 3F，B2 或 -2 會記成 B2</p>
         <label class="form-label" for="input-park-spot">車位編號</label>
         <input id="input-park-spot" class="form-input floor-input" type="text" inputmode="text" autocomplete="off" maxlength="20" placeholder="例：A12，可留空" />
+        <label class="form-label" for="input-park-meetup">集合時間</label>
+        <input id="input-park-meetup" class="form-input floor-input" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="用24小時制輸入" />
         <div class="modal-actions floor-actions">
           <button type="submit" class="btn btn-primary">記下樓層</button>
           <button type="button" class="btn btn-secondary" onclick="skipFloorPrompt()">戶外，不用樓層</button>
@@ -427,9 +499,33 @@
     </div>
   </div>
 
+  <!-- ===================== 汽車：要不要記住 ===================== -->
+  <div id="car-prompt-modal" class="modal-overlay hidden">
+    <div class="modal-box" role="dialog" aria-labelledby="car-prompt-title">
+      <h3 id="car-prompt-title">要記住停車位置嗎？</h3>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="car-prompt-no">不用</button>
+        <button type="button" class="btn btn-primary" id="car-prompt-yes">記</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 集合前 15 分鐘 ===================== -->
+  <div id="meetup-offer-modal" class="modal-overlay hidden">
+    <div class="modal-box" role="dialog" aria-labelledby="meetup-offer-title">
+      <h3 id="meetup-offer-title">還有 15 分鐘，要前往集合點嗎？</h3>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="meetup-offer-later">晚點</button>
+        <button type="button" class="btn btn-primary" id="meetup-offer-go">導航</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ===================== Toast 通知 ===================== -->
   <div id="toast" class="toast hidden"></div>
 
+  <script src="vendor/leaflet/leaflet.js"></script>
   <script src="app.js"></script>
+  <script type="module" src="js/boot.js"></script>
 </body>
 </html>
