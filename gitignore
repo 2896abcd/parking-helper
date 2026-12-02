@@ -24,6 +24,9 @@ yarn-debug.log*
 yarn-error.log*
 package-lock.json
 
+# Capacitor 複製出來的網頁（由 scripts/sync-www.mjs 產生）
+www/
+
 # 環境變數檔案
 .env
 .env.local
