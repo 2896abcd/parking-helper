@@ -10,6 +10,7 @@ import {
 } from './rewind-buffer.js';
 import {
   createTransitionTracker,
+  createStopCapture,
   trailShouldRun,
   samplePolicy,
 } from './activity-transition.js';
@@ -21,14 +22,19 @@ import {
   createMeetupScheduler,
 } from './meetup.js';
 
-const VEHICLE_KEY = 'parking_vehicle_type';
 const TRAIL_KEY = 'parking_trail';
 const MEETUP_KEY = 'parking_meetup';
 const PINS_KEY = 'parking_saved_pins';
 
-const tracker = createTransitionTracker({ vehicleType: 'motorcycle' });
+const tracker = createTransitionTracker();
+const stopCapture = createStopCapture();
 let nativeMonitor = null;
 let webProbeTimer = null;
+let webProbeEvery = 0;
+let openPromptId = '';
+let lastSavedDecisionId = '';
+let upgradeStartedFor = '';
+let promptState = 'closed';
 let meetupScheduler = null;
 let countdownTimer = null;
 let rewindTarget = null;
@@ -95,10 +101,6 @@ function loadPins() {
 function savePins(pins) {
   localStorage.setItem(PINS_KEY, JSON.stringify(pins));
   renderPinList();
-}
-
-function currentVehicleType() {
-  return tracker.getVehicleType();
 }
 
 function formatClock(ts) {
@@ -186,9 +188,7 @@ function renderPinCard() {
   }
   card.classList.remove('hidden');
   empty.classList.add('hidden');
-  const icon = active.vehicle_type === 'car' ? '🚗' : '🏍';
-  const verb = active.pin_source === 'auto' ? '已自動記下' : '已記下';
-  $('pin-card-title').textContent = `${icon} ${verb} ${formatClock(active.parked_at)}`;
+  $('pin-card-title').textContent = `📍 已記下 ${formatClock(active.parked_at)}`;
   const parts = [];
   if (active.floor) parts.push(String(active.floor));
   if (active.spot_number) parts.push(`車位 ${active.spot_number}`);
@@ -221,29 +221,6 @@ function applyFixAccuracy(accuracy) {
   setIndoorVisible(isWeakFix(accuracy));
 }
 
-function paintVehicle() {
-  const type = tracker.getVehicleType();
-  $('veh-moto').classList.toggle('is-on', type === 'motorcycle');
-  $('veh-car').classList.toggle('is-on', type === 'car');
-  $('veh-moto').setAttribute('aria-pressed', type === 'motorcycle' ? 'true' : 'false');
-  $('veh-car').setAttribute('aria-pressed', type === 'car' ? 'true' : 'false');
-  const note = $('vehicle-note');
-  if (note) {
-    note.textContent = type === 'motorcycle'
-      ? '機車：下車步行約 2 分鐘後，會安靜記下位置。'
-      : '汽車：下車約 2 分鐘後，會問你要不要記住。';
-  }
-}
-
-function setVehicle(type) {
-  tracker.setVehicleType(type);
-  localStorage.setItem(VEHICLE_KEY, tracker.getVehicleType());
-  paintVehicle();
-  if (nativeMonitor) {
-    nativeMonitor.setVehicle({ type: tracker.getVehicleType() }).catch(() => {});
-  }
-}
-
 function rememberSample(pos, at) {
   const sample = {
     t: at || Date.now(),
@@ -266,37 +243,143 @@ function positionFrom(sample) {
   };
 }
 
-async function handleDecision(decision, fallbackPos) {
+function sampleFromPosition(pos, at) {
+  if (!pos || !pos.coords) return null;
+  return {
+    lat: pos.coords.latitude,
+    lng: pos.coords.longitude,
+    accuracy: pos.coords.accuracy,
+    speed: pos.coords.speed,
+    t: at || Date.now(),
+  };
+}
+
+function sampleFromDecision(decision) {
+  if (!decision || !Number.isFinite(Number(decision.lat)) || !Number.isFinite(Number(decision.lng))) return null;
+  return {
+    lat: Number(decision.lat),
+    lng: Number(decision.lng),
+    accuracy: decision.accuracy,
+    speed: decision.speed,
+    t: Number(decision.t) || Number(decision.detectedAt) || Date.now(),
+  };
+}
+
+function ackDecision(id) {
+  if (!nativeMonitor || !id) return;
+  nativeMonitor.ackDecision({ id }).catch(() => {});
+}
+
+function upgradeStopFix() {
+  if (!openPromptId || upgradeStartedFor === openPromptId) return;
+  if (typeof readParkPosition !== 'function') return;
+  const forId = openPromptId;
+  upgradeStartedFor = forId;
+  readParkPosition().then((pos) => {
+    if (openPromptId !== forId) return;
+    const sample = sampleFromPosition(pos, Date.now());
+    if (sample) stopCapture.offer(sample, Date.now());
+  }).catch(() => {});
+}
+
+function handleDecision(decision, fallbackPos) {
   if (!decision) return;
-  if (decision.type === 'auto-pin' || decision.type === 'confirmed-pin') {
-    const prepared = positionFrom(decision) || fallbackPos || null;
-    await parkHere({
-      isPinOptions: true,
-      source: decision.type === 'auto-pin' ? 'auto' : 'prompt',
-      vehicle: decision.vehicle === 'car' ? 'car' : 'motorcycle',
-      position: prepared,
-    });
+  if (decision.type === 'ride-started' || decision.type === 'cancel-prompt') {
+    rejectCarPrompt(true);
+    syncWebProbe();
     return;
   }
-  if (decision.type === 'prompt') {
-    openCarPrompt();
+  if (decision.type === 'confirmed-pin') {
+    if (decision.id && decision.id === lastSavedDecisionId) return;
+    const sample = sampleFromDecision(decision);
+    if (!sample) return;
+    lastSavedDecisionId = decision.id || '';
+    stopCapture.dismiss();
+    hideCarPrompt();
+    parkHere({
+      isPinOptions: true,
+      source: 'prompt',
+      position: positionFrom(sample),
+    });
+    ackDecision(decision.id);
+    return;
   }
+  if (decision.type !== 'prompt' && decision.type !== 'rest') return;
+  const detectedAt = Number(decision.detectedAt) || Date.now();
+  const nextId = decision.id || `local-${detectedAt}`;
+  if (promptState === 'saving') {
+    const late = sampleFromDecision(decision) || sampleFromPosition(fallbackPos, Date.now());
+    if (late) stopCapture.offer(late, Date.now());
+    return;
+  }
+  const starting = nextId !== openPromptId;
+  if (starting) {
+    openPromptId = nextId;
+    stopCapture.begin(detectedAt);
+  }
+  const fromPos = sampleFromPosition(fallbackPos, decision.type === 'rest' ? detectedAt : Date.now());
+  const fromDecision = sampleFromDecision(decision);
+  if (fromPos) stopCapture.offer(fromPos, Date.now());
+  if (fromDecision) stopCapture.offer(fromDecision, Date.now());
+  if (decision.type === 'prompt') openCarPrompt();
+  if (!nativeMonitor && starting) upgradeStopFix();
+  syncWebProbe();
 }
 
 function openCarPrompt() {
   if (carPromptOpen) return;
   carPromptOpen = true;
-  $('car-prompt-modal').classList.remove('hidden');
+  promptState = 'open';
+  const modal = $('car-prompt-modal');
+  if (modal) modal.classList.remove('hidden');
+}
+
+function hideCarPrompt() {
+  carPromptOpen = false;
+  const modal = $('car-prompt-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function rejectCarPrompt(quiet) {
+  const id = openPromptId;
+  promptState = 'closed';
+  openPromptId = '';
+  hideCarPrompt();
+  stopCapture.dismiss();
+  ackDecision(id);
+  if (!quiet) showToast('沒有記下', 'info');
 }
 
 function closeCarPrompt() {
-  carPromptOpen = false;
-  $('car-prompt-modal').classList.add('hidden');
+  rejectCarPrompt(false);
 }
 
 async function acceptCarPrompt() {
-  closeCarPrompt();
-  await parkHere({ isPinOptions: true, source: 'prompt', vehicle: 'car' });
+  if (promptState === 'saving') return;
+  promptState = 'saving';
+  const id = openPromptId;
+  hideCarPrompt();
+  const started = Date.now();
+  while (!stopCapture.current() && Date.now() - started < 8000) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  const saved = stopCapture.accept();
+  if (!saved) {
+    openPromptId = '';
+    promptState = 'closed';
+    ackDecision(id);
+    showToast('沒有抓到停車當下的位置', 'warning');
+    return;
+  }
+  lastSavedDecisionId = id;
+  openPromptId = '';
+  promptState = 'closed';
+  await parkHere({
+    isPinOptions: true,
+    source: 'prompt',
+    position: positionFrom(saved),
+  });
+  ackDecision(id);
 }
 
 function onWebFix(pos) {
@@ -305,31 +388,30 @@ function onWebFix(pos) {
   const speed = pos && pos.coords ? pos.coords.speed : null;
   const decision = tracker.onSpeed(speed, now);
   const after = tracker.getPhase();
-  const inTrip = before === 'riding' || before === 'pending-stop' || after === 'riding' || after === 'pending-stop';
-  if (inTrip) rememberSample(pos, now);
+  const watching = before === 'riding' || after === 'riding'
+    || String(before).startsWith('pending') || String(after).startsWith('pending');
+  if (watching) rememberSample(pos, now);
   if (pos && pos.coords) applyFixAccuracy(pos.coords.accuracy);
-  handleDecision(decision, null);
+  handleDecision(decision, pos);
 }
 
 function syncWebProbe() {
   const visible = document.visibilityState === 'visible';
   const wantProbe = visible && !nativeMonitor && navigator.geolocation;
-  if (wantProbe && !webProbeTimer) {
-    probeOnce();
-    webProbeTimer = setInterval(probeOnce, samplePolicy('trail').intervalMs);
-  }
-  if (!wantProbe && webProbeTimer) {
-    clearInterval(webProbeTimer);
+  const phase = tracker.getPhase();
+  const watchingStop = phase === 'riding' || phase === 'pending-walk' || phase === 'pending-still';
+  const every = watchingStop ? 5000 : samplePolicy('trail').intervalMs;
+  if (!wantProbe) {
+    if (webProbeTimer) clearInterval(webProbeTimer);
     webProbeTimer = null;
+    webProbeEvery = 0;
+    return;
   }
-  if (!trailShouldRun({
-    phase: tracker.getPhase(),
-    visible,
-    native: !!nativeMonitor,
-  }) && !visible && webProbeTimer) {
-    clearInterval(webProbeTimer);
-    webProbeTimer = null;
-  }
+  if (webProbeTimer && webProbeEvery === every) return;
+  if (webProbeTimer) clearInterval(webProbeTimer);
+  webProbeEvery = every;
+  probeOnce();
+  webProbeTimer = setInterval(probeOnce, every);
 }
 
 function probeOnce() {
@@ -341,7 +423,7 @@ function probeOnce() {
     () => applyFixAccuracy(null),
     {
       enableHighAccuracy: policy.priority === 'high',
-      maximumAge: policy.intervalMs,
+      maximumAge: tracker.getPhase() === 'idle' ? policy.intervalMs : 0,
       timeout: 20000,
     },
   );
@@ -691,7 +773,6 @@ async function setupNative() {
   if (typeof cap.registerPlugin !== 'function') return;
   try {
     nativeMonitor = cap.registerPlugin('ParkingMonitor');
-    await nativeMonitor.setVehicle({ type: tracker.getVehicleType() });
     await nativeMonitor.ensurePermissions();
     await nativeMonitor.start();
     nativeMonitor.addListener('sample', (sample) => {
@@ -702,9 +783,6 @@ async function setupNative() {
     });
     nativeMonitor.addListener('decision', (decision) => {
       handleDecision(decision, null);
-      if (decision && decision.id) {
-        nativeMonitor.ackDecision({ id: decision.id }).catch(() => {});
-      }
     });
     const drained = await nativeMonitor.drainSamples();
     if (drained && Array.isArray(drained.samples) && drained.samples.length) {
@@ -738,9 +816,6 @@ function bindMeetupScheduler() {
 }
 
 export function startParkingNext() {
-  const savedType = localStorage.getItem(VEHICLE_KEY);
-  if (savedType === 'car' || savedType === 'motorcycle') tracker.setVehicleType(savedType);
-  paintVehicle();
   renderPinCard();
   renderMeetup();
   renderPinList();
@@ -748,8 +823,6 @@ export function startParkingNext() {
 
   $('tab-locate').addEventListener('click', () => showTab('locate'));
   $('tab-search').addEventListener('click', () => showTab('search'));
-  $('veh-moto').addEventListener('click', () => setVehicle('motorcycle'));
-  $('veh-car').addEventListener('click', () => setVehicle('car'));
   $('btn-nav-back').addEventListener('click', () => {
     const active = window.STATE && window.STATE.currentRecord;
     if (!active || !hasCoords(active)) return;
@@ -798,8 +871,8 @@ export function startParkingNext() {
   setupNative().finally(syncWebProbe);
 
   window.renderPinCard = renderPinCard;
-  window.currentVehicleType = currentVehicleType;
   window.onPinSaved = onPinSaved;
+  window.__handleParkingDecision = handleDecision;
   window.applyFixAccuracy = applyFixAccuracy;
   window.syncMeetupTimeFromModal = syncMeetupTimeFromModal;
 }

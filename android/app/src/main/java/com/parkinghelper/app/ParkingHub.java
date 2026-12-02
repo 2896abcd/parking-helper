@@ -31,23 +31,26 @@ import java.util.List;
 
 /**
  * Same rules as js/activity-transition.js and js/rewind-buffer.js.
- * Ride (in vehicle or cycling) to walk/still, held two minutes.
+ * A ride ending asks immediately. The pin coordinates are captured then.
  * Trail samples are balanced, one per minute, kept two hours.
  */
 public final class ParkingHub {
-    static final long STOP_HOLD_MS = 2 * 60 * 1000L;
+    static final long WALK_CONFIRM_MS = 15 * 1000L;
+    static final long STILL_CONFIRM_MS = 3 * 60 * 1000L;
+    static final long STOP_UPGRADE_MS = 8 * 1000L;
     static final long RETENTION_MS = 2 * 60 * 60 * 1000L;
     static final long SAMPLE_BUCKET_MS = 60 * 1000L;
     static final String PREFS = "parking_monitor";
 
     private static final String PHASE_IDLE = "idle";
     private static final String PHASE_RIDING = "riding";
-    private static final String PHASE_PENDING = "pending";
+    private static final String PHASE_WALK = "pending-walk";
+    private static final String PHASE_STILL = "pending-still";
 
     private static ParkingMonitorPlugin plugin;
     private static boolean resumed;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static Runnable pendingRunnable;
+    private static Runnable confirmRunnable;
 
     private ParkingHub() {}
 
@@ -95,6 +98,13 @@ public final class ParkingHub {
                 .setActivityTransition(ActivityTransition.ACTIVITY_TRANSITION_ENTER)
                 .build());
         }
+        int[] rideTypes = new int[] { DetectedActivity.IN_VEHICLE, DetectedActivity.ON_BICYCLE };
+        for (int type : rideTypes) {
+            transitions.add(new ActivityTransition.Builder()
+                .setActivityType(type)
+                .setActivityTransition(ActivityTransition.ACTIVITY_TRANSITION_EXIT)
+                .build());
+        }
         ActivityTransitionRequest request = new ActivityTransitionRequest(transitions);
         return ActivityRecognition.getClient(context).requestActivityTransitionUpdates(
             request,
@@ -111,9 +121,14 @@ public final class ParkingHub {
 
     static void restore(Context context) {
         String phase = prefs(context).getString("phase", PHASE_IDLE);
-        if (PHASE_RIDING.equals(phase) || PHASE_PENDING.equals(phase)) {
+        if (PHASE_RIDING.equals(phase) || PHASE_WALK.equals(phase) || PHASE_STILL.equals(phase)) {
             ParkingLocationService.start(context);
         }
+        long since = prefs(context).getLong("pendingSince", 0L);
+        if (since <= 0L) return;
+        long wait = PHASE_WALK.equals(phase) ? WALK_CONFIRM_MS : PHASE_STILL.equals(phase) ? STILL_CONFIRM_MS : -1L;
+        if (wait < 0L) return;
+        scheduleConfirm(context, wait - (System.currentTimeMillis() - since));
     }
 
     static void onTransition(Context context, Intent intent) {
@@ -121,115 +136,191 @@ public final class ParkingHub {
         ActivityTransitionResult result = ActivityTransitionResult.extractResult(intent);
         if (result == null) return;
         for (ActivityTransitionEvent event : result.getTransitionEvents()) {
-            if (event.getTransitionType() != ActivityTransition.ACTIVITY_TRANSITION_ENTER) continue;
-            onActivity(context, event.getActivityType());
+            int activity = event.getActivityType();
+            boolean ride = activity == DetectedActivity.IN_VEHICLE || activity == DetectedActivity.ON_BICYCLE;
+            boolean walk = activity == DetectedActivity.WALKING || activity == DetectedActivity.ON_FOOT;
+            boolean still = activity == DetectedActivity.STILL;
+            int transition = event.getTransitionType();
+            if (transition == ActivityTransition.ACTIVITY_TRANSITION_ENTER && ride) {
+                onRideStarted(context);
+            } else if (transition == ActivityTransition.ACTIVITY_TRANSITION_ENTER && walk) {
+                onMotion(context, true);
+            } else if (transition == ActivityTransition.ACTIVITY_TRANSITION_ENTER && still) {
+                onMotion(context, false);
+            } else if (transition == ActivityTransition.ACTIVITY_TRANSITION_EXIT && ride) {
+                onMotion(context, false);
+            }
         }
     }
 
-    static synchronized void onActivity(Context context, int activityType) {
-        boolean ride = activityType == DetectedActivity.IN_VEHICLE
-            || activityType == DetectedActivity.ON_BICYCLE;
-        boolean stop = activityType == DetectedActivity.WALKING
-            || activityType == DetectedActivity.ON_FOOT
-            || activityType == DetectedActivity.STILL;
-        if (ride) {
-            prefs(context).edit()
-                .putString("phase", PHASE_RIDING)
-                .putLong("pendingSince", 0L)
-                .apply();
-            cancelHold();
-            ParkingLocationService.start(context);
+    static synchronized void onRideStarted(Context context) {
+        String phase = prefs(context).getString("phase", PHASE_IDLE);
+        boolean pending = PHASE_WALK.equals(phase) || PHASE_STILL.equals(phase);
+        if (pending || !PHASE_RIDING.equals(phase)) cancelConfirm();
+        if (pending) dismissOpenPrompt(context);
+        prefs(context).edit().putString("phase", PHASE_RIDING).remove("pendingSince").apply();
+        ParkingLocationService.start(context);
+    }
+
+    /** walk true = dismount on foot. false = still, including a red light. */
+    static synchronized void onMotion(Context context, boolean walk) {
+        String phase = prefs(context).getString("phase", PHASE_IDLE);
+        boolean riding = PHASE_RIDING.equals(phase);
+        boolean pendingWalk = PHASE_WALK.equals(phase);
+        boolean pendingStill = PHASE_STILL.equals(phase);
+        if (!riding && !pendingWalk && !pendingStill) return;
+        long now = System.currentTimeMillis();
+        if (riding) beginRest(context, now);
+        if (walk) {
+            if (pendingWalk) return;
+            prefs(context).edit().putString("phase", PHASE_WALK).putLong("pendingSince", now).apply();
+            scheduleConfirm(context, WALK_CONFIRM_MS);
             return;
         }
-        String phase = prefs(context).getString("phase", PHASE_IDLE);
-        if (stop && PHASE_RIDING.equals(phase)) {
-            long now = System.currentTimeMillis();
-            prefs(context).edit()
-                .putString("phase", PHASE_PENDING)
-                .putLong("pendingSince", now)
-                .apply();
-            ParkingLocationService.start(context);
-            scheduleHold(context, STOP_HOLD_MS);
+        if (pendingWalk) {
+            long since = prefs(context).getLong("pendingSince", now);
+            if (now - since >= WALK_CONFIRM_MS) {
+                publishConfirmedPrompt(context);
+                return;
+            }
         }
+        if (pendingStill) return;
+        prefs(context).edit().putString("phase", PHASE_STILL).putLong("pendingSince", now).apply();
+        scheduleConfirm(context, STILL_CONFIRM_MS);
     }
 
-    static void scheduleHold(Context context, long delayMs) {
-        cancelHold();
+    private static void beginRest(Context context, long now) {
+        String id = "dec-" + now;
+        JSObject data = promptObject(id, now);
+        data.put("type", "rest");
+        prefs(context).edit().putString("decision", data.toString()).putLong("restAt", now).apply();
+        captureStopLocation(context, id, now);
+        ParkingMonitorPlugin current = plugin;
+        if (current != null && resumed) current.emit("decision", data);
+    }
+
+    private static void scheduleConfirm(Context context, long delayMs) {
+        cancelConfirm();
         long delay = Math.max(0L, delayMs);
-        pendingRunnable = () -> fireDecision(context.getApplicationContext());
-        MAIN.postDelayed(pendingRunnable, delay);
+        Context app = context.getApplicationContext();
+        confirmRunnable = () -> publishConfirmedPrompt(app);
+        MAIN.postDelayed(confirmRunnable, delay);
     }
 
-    static void cancelHold() {
-        if (pendingRunnable != null) MAIN.removeCallbacks(pendingRunnable);
-        pendingRunnable = null;
+    private static void cancelConfirm() {
+        if (confirmRunnable != null) MAIN.removeCallbacks(confirmRunnable);
+        confirmRunnable = null;
     }
 
-    /** Null when no stop is being held. Otherwise milliseconds left, which can be negative. */
-    static Long holdDelay(Context context) {
-        if (!PHASE_PENDING.equals(prefs(context).getString("phase", PHASE_IDLE))) return null;
-        long since = prefs(context).getLong("pendingSince", 0L);
-        if (since <= 0L) return null;
-        return STOP_HOLD_MS - (System.currentTimeMillis() - since);
-    }
-
-    static void fireDecision(Context context) {
+    static synchronized void publishConfirmedPrompt(Context context) {
         String phase = prefs(context).getString("phase", PHASE_IDLE);
-        if (!PHASE_PENDING.equals(phase)) return;
-        prefs(context).edit().putString("phase", PHASE_IDLE).putLong("pendingSince", 0L).apply();
-        cancelHold();
-        String vehicle = vehicle(context);
-        String id = "dec-" + System.currentTimeMillis();
-        com.google.android.gms.location.FusedLocationProviderClient fused =
-            com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context);
-        if (!hasFineLocation(context)) {
-            publishDecision(context, decisionObject(id, vehicle, null));
-            return;
-        }
+        if (!PHASE_WALK.equals(phase) && !PHASE_STILL.equals(phase)) return;
+        cancelConfirm();
+        prefs(context).edit().putString("phase", PHASE_IDLE).remove("pendingSince").apply();
+        String raw = prefs(context).getString("decision", "");
+        JSObject data;
         try {
-            fused.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, null)
-                .addOnCompleteListener(task -> publishDecision(context, decisionObject(id, vehicle, task.getResult())));
-        } catch (SecurityException err) {
-            publishDecision(context, decisionObject(id, vehicle, null));
+            org.json.JSONObject json = new org.json.JSONObject(raw == null || raw.isEmpty() ? "{}" : raw);
+            if (!json.has("id")) json.put("id", "dec-" + System.currentTimeMillis());
+            long detectedAt = json.has("detectedAt") ? json.getLong("detectedAt") : prefs(context).getLong("restAt", System.currentTimeMillis());
+            json.put("detectedAt", detectedAt);
+            json.put("type", "prompt");
+            json.put("text", "要記住停車位置嗎？");
+            json.put("accept", "記");
+            json.put("dismiss", "不用");
+            prefs(context).edit().putString("decision", json.toString()).apply();
+            data = JSObject.fromJSONObject(json);
+        } catch (Exception err) {
+            data = promptObject("dec-" + System.currentTimeMillis(), System.currentTimeMillis());
+            prefs(context).edit().putString("decision", data.toString()).apply();
         }
+        deliverPrompt(context, data, true);
+        ParkingLocationService.scheduleStop(context);
     }
 
-    private static JSObject decisionObject(String id, String vehicle, android.location.Location loc) {
+    private static JSObject promptObject(String id, long detectedAt) {
         JSObject data = new JSObject();
         data.put("id", id);
-        data.put("vehicle", vehicle);
-        if ("motorcycle".equals(vehicle)) {
-            data.put("type", "auto-pin");
-            data.put("notify", "quiet");
-        } else {
-            data.put("type", "prompt");
-            data.put("text", "要記住停車位置嗎？");
-            data.put("accept", "記");
-            data.put("dismiss", "不用");
-        }
-        if (loc != null) {
-            data.put("lat", loc.getLatitude());
-            data.put("lng", loc.getLongitude());
-            if (loc.hasAccuracy()) data.put("accuracy", (double) loc.getAccuracy());
-            data.put("t", loc.getTime());
-        }
+        data.put("type", "prompt");
+        data.put("text", "要記住停車位置嗎？");
+        data.put("accept", "記");
+        data.put("dismiss", "不用");
+        data.put("detectedAt", detectedAt);
         return data;
     }
 
-    static void publishDecision(Context context, JSObject data) {
-        prefs(context).edit().putString("decision", data.toString()).apply();
-        boolean delivered = false;
+    private static void deliverPrompt(Context context, JSObject data, boolean notify) {
         ParkingMonitorPlugin current = plugin;
-        if (current != null && resumed) {
-            current.emit("decision", data);
-            delivered = true;
-        }
-        if (!delivered || "prompt".equals(data.getString("type"))) {
-            if (!resumed) ParkingLocationService.showPinNotification(context, data);
-        } else if ("auto-pin".equals(data.getString("type")) && !resumed) {
+        if (current != null && resumed) current.emit("decision", data);
+        else if (notify && "prompt".equals(data.getString("type"))) {
             ParkingLocationService.showPinNotification(context, data);
         }
-        ParkingLocationService.scheduleStop(context);
+    }
+
+    private static void captureStopLocation(Context context, String id, long detectedAt) {
+        if (!hasFineLocation(context)) return;
+        com.google.android.gms.location.FusedLocationProviderClient fused =
+            com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context);
+        try {
+            fused.getLastLocation().addOnSuccessListener(loc -> considerStopFix(context, id, detectedAt, loc));
+            fused.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, null)
+                .addOnSuccessListener(loc -> considerStopFix(context, id, detectedAt, loc));
+        } catch (SecurityException ignored) {
+            /* the prompt stays up; 記 explains that the stop was not captured */
+        }
+    }
+
+    static synchronized void considerStopFix(Context context, String id, long detectedAt, android.location.Location loc) {
+        if (loc == null) return;
+        String raw = prefs(context).getString("decision", "");
+        if (raw == null || raw.isEmpty()) return;
+        try {
+            org.json.JSONObject json = new org.json.JSONObject(raw);
+            if (!id.equals(json.optString("id"))) return;
+            String type = json.optString("type");
+            boolean accepted = json.optBoolean("accepted");
+            if (!"prompt".equals(type) && !"confirmed-pin".equals(type) && !"rest".equals(type)) return;
+            boolean has = json.has("lat") && !json.isNull("lat");
+            boolean knownSlow = loc.hasSpeed() && loc.getSpeed() >= 0f && loc.getSpeed() <= 1f;
+            boolean takenAtDetection = loc.getTime() >= detectedAt - 3000L;
+            boolean withinUpgrade = System.currentTimeMillis() - detectedAt <= STOP_UPGRADE_MS;
+            boolean open = "prompt".equals(type) || "rest".equals(type);
+            boolean replace = !has ? (takenAtDetection || knownSlow) : (withinUpgrade && knownSlow && open);
+            if ("confirmed-pin".equals(type) && !has) replace = takenAtDetection || knownSlow;
+            if (!replace) return;
+            json.put("lat", loc.getLatitude());
+            json.put("lng", loc.getLongitude());
+            if (loc.hasAccuracy()) json.put("accuracy", loc.getAccuracy());
+            json.put("t", loc.getTime());
+            if (loc.hasSpeed()) json.put("speed", loc.getSpeed());
+            if (accepted && "prompt".equals(json.optString("type"))) json.put("type", "confirmed-pin");
+            prefs(context).edit().putString("decision", json.toString()).apply();
+            JSObject data = JSObject.fromJSONObject(json);
+            ParkingMonitorPlugin current = plugin;
+            if (current != null) current.emit("decision", data);
+        } catch (Exception ignored) {
+            /* keep the prompt without coordinates */
+        }
+    }
+
+    static void dismissOpenPrompt(Context context) {
+        String raw = prefs(context).getString("decision", "");
+        if (raw == null || raw.isEmpty()) return;
+        try {
+            org.json.JSONObject json = new org.json.JSONObject(raw);
+            String type = json.optString("type");
+            if (json.optBoolean("accepted")) return;
+            if (!"prompt".equals(type) && !"rest".equals(type)) return;
+            prefs(context).edit().remove("decision").apply();
+            ParkingLocationService.cancelPinNotification(context);
+            JSObject cancel = new JSObject();
+            cancel.put("type", "cancel-prompt");
+            cancel.put("id", json.optString("id"));
+            ParkingMonitorPlugin current = plugin;
+            if (current != null) current.emit("decision", cancel);
+        } catch (Exception ignored) {
+            prefs(context).edit().remove("decision").apply();
+        }
     }
 
     static void confirmPin(Context context) {
@@ -237,13 +328,13 @@ public final class ParkingHub {
         if (raw == null || raw.isEmpty()) return;
         try {
             JSONObject json = new JSONObject(raw);
-            json.put("type", "confirmed-pin");
-            json.put("vehicle", "car");
+            json.put("accepted", true);
+            boolean hasFix = json.has("lat") && !json.isNull("lat");
+            if (hasFix) json.put("type", "confirmed-pin");
             prefs(context).edit().putString("decision", json.toString()).apply();
-            ParkingMonitorPlugin current = plugin;
-            if (current != null) {
-                JSObject data = JSObject.fromJSONObject(json);
-                current.emit("decision", data);
+            if (hasFix) {
+                ParkingMonitorPlugin current = plugin;
+                if (current != null) current.emit("decision", JSObject.fromJSONObject(json));
             }
         } catch (Exception ignored) {
             prefs(context).edit().remove("decision").apply();
@@ -305,6 +396,11 @@ public final class ParkingHub {
         prefs(context).edit().putString("samples", kept.toString()).apply();
         ParkingMonitorPlugin current = plugin;
         if (current != null) current.emit("sample", sampleObject(loc));
+        if (!loc.hasSpeed()) return;
+        float speed = loc.getSpeed();
+        if (speed >= 2.5f) onRideStarted(context);
+        else if (speed <= 0.7f) onMotion(context, false);
+        else onMotion(context, true);
     }
 
     private static JSONObject sampleJson(android.location.Location loc) {

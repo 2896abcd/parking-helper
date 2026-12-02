@@ -104,11 +104,6 @@ public class ParkingLocationService extends Service {
         } else {
             startForeground(TRIP_NOTIFICATION, notification);
         }
-        Long remaining = ParkingHub.holdDelay(this);
-        if (remaining == null) {
-            /* a ride with no stop yet */
-        } else if (remaining <= 0L) ParkingHub.fireDecision(this);
-        else ParkingHub.scheduleHold(this, remaining);
         startUpdates();
     }
 

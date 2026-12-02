@@ -283,13 +283,12 @@ async function parkHere(opts) {
 
   try {
     await deactivateAll();
-    const vehicle = options.vehicle
-      || (typeof window.currentVehicleType === 'function' ? window.currentVehicleType() : 'car');
+    const vehicle = options.vehicle || '';
     const accuracy = pos.coords && Number.isFinite(Number(pos.coords.accuracy))
       ? Number(pos.coords.accuracy)
       : null;
     const payload = {
-      vehicle_type: vehicle === 'car' ? 'car' : 'motorcycle',
+      vehicle_type: vehicle === 'car' || vehicle === 'motorcycle' ? vehicle : '',
       license_plate: '',
       parking_lot: '',
       floor: '',

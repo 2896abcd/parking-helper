@@ -802,7 +802,7 @@ img { max-width: 100%; display: block; }
   align-items: center;
   justify-content: center;
   padding: 20px;
-  animation: fadeIn .2s ease;
+  animation: none;
 }
 .modal-box {
   background: var(--bg-card);
@@ -816,7 +816,8 @@ img { max-width: 100%; display: block; }
   box-shadow: 0 20px 60px rgba(0,0,0,.25);
 }
 .modal-icon { font-size: 2.5rem; margin-bottom: 12px; }
-.modal-box h3 { font-size: 1.1rem; font-weight: 700; margin-bottom: 8px; }
+.modal-box h3 { font-size: 1.35rem; font-weight: 900; margin-bottom: 16px; line-height: 1.4; }
+#car-prompt-modal .modal-actions .btn { min-height: 56px; font-size: 1.25rem; font-weight: 900; }
 .modal-box p { color: var(--text-secondary); font-size: .9rem; margin-bottom: 24px; }
 .modal-actions { display: flex; gap: 10px; }
 .modal-actions .btn { flex: 1; }

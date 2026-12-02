@@ -144,20 +144,42 @@ try {
   await page.evaluate(() => document.getElementById('toast').classList.add('hidden'));
   await page.screenshot({ path: path.join(outDir, 'locate_tab_meetup.png') });
 
-  await page.evaluate(() => document.getElementById('car-prompt-modal').classList.remove('hidden'));
+  await page.locator('#btn-park').scrollIntoViewIfNeeded();
+  await page.evaluate(() => {
+    window.readParkPosition = () => Promise.reject(new Error('stop fix only'));
+    window.__handleParkingDecision({
+      type: 'prompt',
+      id: 'stop-test',
+      text: '要記住停車位置嗎？',
+      accept: '記',
+      dismiss: '不用',
+      detectedAt: Date.now(),
+    }, {
+      coords: { latitude: 25.021, longitude: 121.501, accuracy: 8, speed: 0 },
+    });
+  });
+  await page.waitForSelector('#car-prompt-modal:not(.hidden)');
   const prompt = await page.locator('#car-prompt-title').innerText();
   if (prompt !== '要記住停車位置嗎？') errors.push('prompt text: ' + prompt);
   const yes = await page.locator('#car-prompt-yes').innerText();
   const no = await page.locator('#car-prompt-no').innerText();
   if (yes !== '記' || no !== '不用') errors.push(`buttons ${yes}/${no}`);
-  await page.click('#car-prompt-no');
-  const promptHidden = await page.locator('#car-prompt-modal').evaluate((el) => el.classList.contains('hidden'));
-  if (!promptHidden) errors.push('不用 did not close the prompt');
-
-  await page.click('#veh-car');
-  const note = await page.locator('#vehicle-note').innerText();
-  if (!note.includes('要不要記住')) errors.push('car note: ' + note);
-  await page.click('#veh-moto');
+  await page.evaluate(() => {
+    document.getElementById('toast').classList.add('hidden');
+    const modal = document.getElementById('car-prompt-modal');
+    modal.style.animation = 'none';
+    modal.style.opacity = '1';
+  });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: path.join(outDir, 'pin_prompt.png') });
+  await context.setGeolocation({ latitude: 25.2, longitude: 121.8, accuracy: 10 });
+  await page.click('#car-prompt-yes');
+  await page.waitForFunction(() => {
+    const raw = localStorage.getItem('parking_records');
+    const rows = raw ? JSON.parse(raw) : [];
+    const active = rows.find((row) => row.is_active === true);
+    return active && Math.abs(active.latitude - 25.021) < 0.0001;
+  });
 
   await page.click('#tab-search');
   await page.waitForSelector('#panel-search:not(.hidden)');
