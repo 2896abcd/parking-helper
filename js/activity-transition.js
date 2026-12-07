@@ -1,15 +1,15 @@
 /**
  * Ride-to-stop detection. Motorcycle and car share one flow.
- * Walking off the vehicle asks after a short confirmation.
- * Sitting still, as at a red light, waits much longer.
+ * About two minutes after the vehicle stops, ask out loud.
+ * Riding again before that cancels the wait.
  * 記 keeps the fix from the moment the vehicle first came to rest.
  */
 
 export const RIDE_SPEED_MPS = 2.5;
 export const STOP_SPEED_MPS = 0.7;
-export const WALK_CONFIRM_MS = 15 * 1000;
-export const STILL_CONFIRM_MS = 3 * 60 * 1000;
+export const PARK_REMIND_MS = 2 * 60 * 1000;
 export const STOP_UPGRADE_MS = 8000;
+export const ARRIVAL_CLEAR_METERS = 40;
 export const CAR_PROMPT_TEXT = '要記住停車位置嗎？';
 export const RIDE_ACTIVITIES = Object.freeze(['IN_VEHICLE', 'ON_BICYCLE']);
 export const WALK_ACTIVITIES = Object.freeze(['WALKING', 'ON_FOOT']);
@@ -35,7 +35,7 @@ export function createTransitionTracker() {
   let restAt = null;
 
   function beginRide() {
-    const pending = phase === 'pending-walk' || phase === 'pending-still';
+    const pending = phase === 'pending-stop';
     const wasRiding = phase === 'riding';
     phase = 'riding';
     pendingSince = null;
@@ -45,64 +45,28 @@ export function createTransitionTracker() {
     return { type: 'ride-started' };
   }
 
-  function armRest(at) {
-    if (restAt == null) restAt = at;
-    return { type: 'rest', detectedAt: restAt };
+  function beginStop(at) {
+    if (phase === 'pending-stop') return tick(at);
+    if (phase !== 'riding') return null;
+    phase = 'pending-stop';
+    pendingSince = at;
+    restAt = at;
+    return { type: 'rest', detectedAt: at };
   }
 
-  function finishPending(at) {
+  function tick(at) {
+    if (phase !== 'pending-stop' || pendingSince == null) return null;
+    if (at - pendingSince < PARK_REMIND_MS) return null;
     const detectedAt = restAt == null ? pendingSince : restAt;
     phase = 'idle';
     pendingSince = null;
     restAt = null;
-    return promptDecision(detectedAt == null ? at : detectedAt);
-  }
-
-  function tick(at) {
-    if (pendingSince == null) return null;
-    if (phase === 'pending-walk' && at - pendingSince >= WALK_CONFIRM_MS) return finishPending(at);
-    if (phase === 'pending-still' && at - pendingSince >= STILL_CONFIRM_MS) return finishPending(at);
-    return null;
-  }
-
-  function noteWalk(at) {
-    if (phase === 'riding' || phase === 'pending-still') {
-      const firstLeave = phase === 'riding';
-      if (firstLeave) restAt = at;
-      phase = 'pending-walk';
-      pendingSince = at;
-      return firstLeave ? armRest(at) : tick(at);
-    }
-    if (phase !== 'pending-walk') return null;
-    return tick(at);
-  }
-
-  function noteStill(at) {
-    if (phase === 'pending-walk') {
-      const confirmed = tick(at);
-      if (confirmed) return confirmed;
-      phase = 'pending-still';
-      pendingSince = at;
-      return null;
-    }
-    if (phase === 'riding') {
-      restAt = at;
-      phase = 'pending-still';
-      pendingSince = at;
-      return armRest(at);
-    }
-    if (phase !== 'pending-still') return null;
-    return tick(at);
+    return promptDecision(detectedAt);
   }
 
   function onActivity(activity, at) {
     if (RIDE.has(activity)) return beginRide();
-    if (WALK.has(activity)) return noteWalk(at);
-    if (activity === 'STILL') return noteStill(at);
-    if (EXIT_RIDE.has(activity)) {
-      if (phase === 'riding') return noteStill(at);
-      return tick(at);
-    }
+    if (WALK.has(activity) || activity === 'STILL' || EXIT_RIDE.has(activity)) return beginStop(at);
     return tick(at);
   }
 
@@ -110,8 +74,8 @@ export function createTransitionTracker() {
     const speed = Number(speedMps);
     if (!Number.isFinite(speed) || speed < 0) return tick(at);
     if (speed >= RIDE_SPEED_MPS) return beginRide();
-    if (speed <= STOP_SPEED_MPS) return noteStill(at);
-    return noteWalk(at);
+    if (speed <= STOP_SPEED_MPS) return beginStop(at);
+    return beginStop(at);
   }
 
   return {
@@ -189,10 +153,14 @@ export function createStopCapture() {
 export function trailShouldRun({ phase, visible, native }) {
   if (native) return false;
   if (!visible) return false;
-  return phase === 'riding'
-    || phase === 'pending-stop'
-    || phase === 'pending-walk'
-    || phase === 'pending-still';
+  return phase === 'riding' || phase === 'pending-stop';
+}
+
+/** After 導航回去, offer to clear once the phone is beside the saved spot. */
+export function shouldOfferArrivalClear({ navActive, meters, alreadyOffered }) {
+  if (!navActive || alreadyOffered) return false;
+  const distance = Number(meters);
+  return Number.isFinite(distance) && distance >= 0 && distance <= ARRIVAL_CLEAR_METERS;
 }
 
 export function samplePolicy(purpose) {

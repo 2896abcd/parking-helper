@@ -11,6 +11,7 @@ import {
 import {
   createTransitionTracker,
   createStopCapture,
+  shouldOfferArrivalClear,
   trailShouldRun,
   samplePolicy,
 } from './activity-transition.js';
@@ -35,6 +36,9 @@ let openPromptId = '';
 let lastSavedDecisionId = '';
 let upgradeStartedFor = '';
 let promptState = 'closed';
+let navReturn = null;
+let arrivalOffered = false;
+let arrivalTimer = null;
 let meetupScheduler = null;
 let countdownTimer = null;
 let rewindTarget = null;
@@ -399,7 +403,7 @@ function syncWebProbe() {
   const visible = document.visibilityState === 'visible';
   const wantProbe = visible && !nativeMonitor && navigator.geolocation;
   const phase = tracker.getPhase();
-  const watchingStop = phase === 'riding' || phase === 'pending-walk' || phase === 'pending-still';
+  const watchingStop = phase === 'riding' || phase === 'pending-stop';
   const every = watchingStop ? 5000 : samplePolicy('trail').intervalMs;
   if (!wantProbe) {
     if (webProbeTimer) clearInterval(webProbeTimer);
@@ -767,14 +771,103 @@ function adoptMeetupFromRecord() {
   });
 }
 
+function isNativeApp() {
+  const cap = window.Capacitor;
+  return !!(cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform());
+}
+
+function refreshPermitCard() {
+  const card = $('permit-card');
+  if (!card) return;
+  const asked = localStorage.getItem('parking_permit_asked') === '1';
+  card.classList.toggle('hidden', !isNativeApp() || asked);
+}
+
+async function askPermits() {
+  if (!nativeMonitor) {
+    showToast('請用安裝的 App 允許權限', 'info');
+    return;
+  }
+  const button = $('btn-permit');
+  if (button) button.disabled = true;
+  try {
+    await nativeMonitor.ensurePermissions();
+    if (typeof nativeMonitor.requestBatteryExemption === 'function') {
+      await nativeMonitor.requestBatteryExemption();
+    }
+    await nativeMonitor.start();
+    localStorage.setItem('parking_permit_asked', '1');
+    refreshPermitCard();
+    showToast('已送出權限要求。請允許電池不要限制這個 App。', 'success', 4000);
+  } catch (err) {
+    showToast('權限沒有完成，請再按一次', 'warning');
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function openClearPin(reason) {
+  const title = $('clear-pin-title');
+  if (title) {
+    title.textContent = reason === 'arrived'
+      ? '已到停車位置，要清掉這筆嗎？'
+      : '這筆停車紀錄要清掉嗎？';
+  }
+  const modal = $('clear-pin-modal');
+  if (modal) modal.classList.remove('hidden');
+}
+
+function closeClearPin() {
+  const modal = $('clear-pin-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+function clearActivePin() {
+  closeClearPin();
+  const active = window.STATE && window.STATE.currentRecord;
+  if (!active || typeof patchRecord !== 'function') return;
+  try {
+    patchRecord(active.id, { is_active: false });
+  } catch (err) {
+    showToast('清掉失敗，請再試一次', 'error');
+    return;
+  }
+  navReturn = null;
+  arrivalOffered = false;
+  if (window.STATE) window.STATE.currentRecord = null;
+  renderPinCard();
+  if (typeof showPlaceholder === 'function') showPlaceholder();
+  showToast('已清掉這筆停車紀錄', 'success');
+}
+
+function checkArrival() {
+  if (!navReturn || arrivalOffered || !navigator.geolocation || typeof haversineMeters !== 'function') return;
+  navigator.geolocation.getCurrentPosition((pos) => {
+    if (!navReturn || arrivalOffered) return;
+    const meters = haversineMeters(
+      pos.coords.latitude,
+      pos.coords.longitude,
+      navReturn.lat,
+      navReturn.lng,
+    );
+    if (shouldOfferArrivalClear({ navActive: true, meters, alreadyOffered: arrivalOffered })) {
+      arrivalOffered = true;
+      openClearPin('arrived');
+    }
+  }, () => {}, { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 });
+}
+
 async function setupNative() {
   const cap = window.Capacitor;
   if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return;
   if (typeof cap.registerPlugin !== 'function') return;
   try {
     nativeMonitor = cap.registerPlugin('ParkingMonitor');
-    await nativeMonitor.ensurePermissions();
-    await nativeMonitor.start();
+    refreshPermitCard();
+    if (localStorage.getItem('parking_permit_asked') === '1') {
+      await nativeMonitor.ensurePermissions();
+      await nativeMonitor.start();
+    }
     nativeMonitor.addListener('sample', (sample) => {
       const pos = positionFrom(sample);
       if (!pos) return;
@@ -817,6 +910,7 @@ function bindMeetupScheduler() {
 
 export function startParkingNext() {
   renderPinCard();
+  refreshPermitCard();
   renderMeetup();
   renderPinList();
   adoptMeetupFromRecord();
@@ -826,8 +920,17 @@ export function startParkingNext() {
   $('btn-nav-back').addEventListener('click', () => {
     const active = window.STATE && window.STATE.currentRecord;
     if (!active || !hasCoords(active)) return;
+    navReturn = { lat: Number(active.latitude), lng: Number(active.longitude) };
+    arrivalOffered = false;
+    if (!arrivalTimer) arrivalTimer = setInterval(checkArrival, 15000);
+    checkArrival();
     openGoogleNav(Number(active.latitude), Number(active.longitude));
   });
+  $('btn-clear-pin').addEventListener('click', () => openClearPin('manual'));
+  $('clear-pin-no').addEventListener('click', closeClearPin);
+  $('clear-pin-yes').addEventListener('click', clearActivePin);
+  const permit = $('btn-permit');
+  if (permit) permit.addEventListener('click', () => { askPermits(); });
   $('btn-save-slot').addEventListener('click', saveInlineSlot);
   document.querySelectorAll('.rewind-btn').forEach((button) => {
     button.addEventListener('click', () => onRewind(Number(button.getAttribute('data-min'))));

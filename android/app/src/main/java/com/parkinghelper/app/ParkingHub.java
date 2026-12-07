@@ -35,8 +35,7 @@ import java.util.List;
  * Trail samples are balanced, one per minute, kept two hours.
  */
 public final class ParkingHub {
-    static final long WALK_CONFIRM_MS = 15 * 1000L;
-    static final long STILL_CONFIRM_MS = 3 * 60 * 1000L;
+    static final long PARK_REMIND_MS = 2 * 60 * 1000L;
     static final long STOP_UPGRADE_MS = 8 * 1000L;
     static final long RETENTION_MS = 2 * 60 * 60 * 1000L;
     static final long SAMPLE_BUCKET_MS = 60 * 1000L;
@@ -44,8 +43,7 @@ public final class ParkingHub {
 
     private static final String PHASE_IDLE = "idle";
     private static final String PHASE_RIDING = "riding";
-    private static final String PHASE_WALK = "pending-walk";
-    private static final String PHASE_STILL = "pending-still";
+    private static final String PHASE_STOP = "pending-stop";
 
     private static ParkingMonitorPlugin plugin;
     private static boolean resumed;
@@ -121,14 +119,13 @@ public final class ParkingHub {
 
     static void restore(Context context) {
         String phase = prefs(context).getString("phase", PHASE_IDLE);
-        if (PHASE_RIDING.equals(phase) || PHASE_WALK.equals(phase) || PHASE_STILL.equals(phase)) {
+        if (PHASE_RIDING.equals(phase) || PHASE_STOP.equals(phase) || hasFineLocation(context)) {
             ParkingLocationService.start(context);
         }
         long since = prefs(context).getLong("pendingSince", 0L);
-        if (since <= 0L) return;
-        long wait = PHASE_WALK.equals(phase) ? WALK_CONFIRM_MS : PHASE_STILL.equals(phase) ? STILL_CONFIRM_MS : -1L;
-        if (wait < 0L) return;
-        scheduleConfirm(context, wait - (System.currentTimeMillis() - since));
+        if (PHASE_STOP.equals(phase) && since > 0L) {
+            scheduleConfirm(context, PARK_REMIND_MS - (System.currentTimeMillis() - since));
+        }
     }
 
     static void onTransition(Context context, Intent intent) {
@@ -155,7 +152,7 @@ public final class ParkingHub {
 
     static synchronized void onRideStarted(Context context) {
         String phase = prefs(context).getString("phase", PHASE_IDLE);
-        boolean pending = PHASE_WALK.equals(phase) || PHASE_STILL.equals(phase);
+        boolean pending = PHASE_STOP.equals(phase);
         if (pending || !PHASE_RIDING.equals(phase)) cancelConfirm();
         if (pending) dismissOpenPrompt(context);
         prefs(context).edit().putString("phase", PHASE_RIDING).remove("pendingSince").apply();
@@ -166,27 +163,13 @@ public final class ParkingHub {
     static synchronized void onMotion(Context context, boolean walk) {
         String phase = prefs(context).getString("phase", PHASE_IDLE);
         boolean riding = PHASE_RIDING.equals(phase);
-        boolean pendingWalk = PHASE_WALK.equals(phase);
-        boolean pendingStill = PHASE_STILL.equals(phase);
-        if (!riding && !pendingWalk && !pendingStill) return;
+        boolean pending = PHASE_STOP.equals(phase);
+        if (!riding && !pending) return;
+        if (pending) return;
         long now = System.currentTimeMillis();
-        if (riding) beginRest(context, now);
-        if (walk) {
-            if (pendingWalk) return;
-            prefs(context).edit().putString("phase", PHASE_WALK).putLong("pendingSince", now).apply();
-            scheduleConfirm(context, WALK_CONFIRM_MS);
-            return;
-        }
-        if (pendingWalk) {
-            long since = prefs(context).getLong("pendingSince", now);
-            if (now - since >= WALK_CONFIRM_MS) {
-                publishConfirmedPrompt(context);
-                return;
-            }
-        }
-        if (pendingStill) return;
-        prefs(context).edit().putString("phase", PHASE_STILL).putLong("pendingSince", now).apply();
-        scheduleConfirm(context, STILL_CONFIRM_MS);
+        beginRest(context, now);
+        prefs(context).edit().putString("phase", PHASE_STOP).putLong("pendingSince", now).apply();
+        scheduleConfirm(context, PARK_REMIND_MS);
     }
 
     private static void beginRest(Context context, long now) {
@@ -214,7 +197,7 @@ public final class ParkingHub {
 
     static synchronized void publishConfirmedPrompt(Context context) {
         String phase = prefs(context).getString("phase", PHASE_IDLE);
-        if (!PHASE_WALK.equals(phase) && !PHASE_STILL.equals(phase)) return;
+        if (!PHASE_STOP.equals(phase)) return;
         cancelConfirm();
         prefs(context).edit().putString("phase", PHASE_IDLE).remove("pendingSince").apply();
         String raw = prefs(context).getString("decision", "");

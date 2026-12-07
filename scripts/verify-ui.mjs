@@ -109,6 +109,16 @@ try {
   await page.fill('#inline-spot', '1083');
   await page.click('#btn-save-slot');
   await page.waitForFunction(() => (document.getElementById('pin-card-place').textContent || '').includes('1083'));
+  await page.evaluate(() => document.getElementById('toast').classList.add('hidden'));
+  await page.locator('#btn-park').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(outDir, 'locate_home.png') });
+  await page.click('#btn-clear-pin');
+  await page.waitForSelector('#clear-pin-modal:not(.hidden)');
+  const clearTitle = await page.locator('#clear-pin-title').innerText();
+  if (clearTitle !== '這筆停車紀錄要清掉嗎？') errors.push('clear title: ' + clearTitle);
+  await page.screenshot({ path: path.join(outDir, 'clear_pin.png') });
+  await page.click('#clear-pin-no');
+  await page.waitForSelector('#clear-pin-modal', { state: 'hidden' });
 
   const goodHidden = await page.evaluate(async () => {
     window.applyFixAccuracy(12);

@@ -72,9 +72,13 @@ public class ParkingLocationService extends Service {
             .setContentText(prompt ? "記，或不用。" : "停車小幫手已安靜記下這個位置。")
             .setAutoCancel(true);
         if (prompt) {
-            builder.addAction(0, "記", actionIntent(context, "com.parkinghelper.app.PIN_YES"))
+            builder.setContentText("按下「記」會存剛停下的位置。")
+                .addAction(0, "記", actionIntent(context, "com.parkinghelper.app.PIN_YES"))
                 .addAction(0, "不用", actionIntent(context, "com.parkinghelper.app.PIN_NO"))
-                .setPriority(NotificationCompat.PRIORITY_HIGH);
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setDefaults(NotificationCompat.DEFAULT_ALL);
         } else {
             builder.setPriority(NotificationCompat.PRIORITY_LOW);
         }
@@ -98,7 +102,7 @@ public class ParkingLocationService extends Service {
     public void onCreate() {
         super.onCreate();
         ensureChannels(this);
-        Notification notification = tripNotification("正在記錄這趟行程");
+        Notification notification = tripNotification("停下約 2 分鐘後會問要不要記住");
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(TRIP_NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
         } else {
@@ -143,7 +147,7 @@ public class ParkingLocationService extends Service {
         };
         LocationRequest request = new LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 60_000L)
             .setMinUpdateIntervalMillis(60_000L)
-            .setMaxUpdateDelayMillis(180_000L)
+            .setMaxUpdateDelayMillis(60_000L)
             .setWaitForAccurateLocation(false)
             .build();
         try {
@@ -180,6 +184,8 @@ public class ParkingLocationService extends Service {
         }
         if (manager.getNotificationChannel(CHANNEL_PIN) == null) {
             NotificationChannel pin = new NotificationChannel(CHANNEL_PIN, "停車提醒", NotificationManager.IMPORTANCE_HIGH);
+            pin.setDescription("停下約 2 分鐘後詢問要不要記住停車位置。");
+            pin.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             manager.createNotificationChannel(pin);
         }
     }

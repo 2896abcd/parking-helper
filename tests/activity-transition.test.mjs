@@ -2,10 +2,11 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CAR_PROMPT_TEXT,
-  WALK_CONFIRM_MS,
-  STILL_CONFIRM_MS,
+  PARK_REMIND_MS,
+  ARRIVAL_CLEAR_METERS,
   createTransitionTracker,
   createStopCapture,
+  shouldOfferArrivalClear,
   trailShouldRun,
   samplePolicy,
 } from '../js/activity-transition.js';
@@ -24,90 +25,62 @@ function assertPrompt(decision, at) {
   assert.equal(decision.notify, undefined);
 }
 
-describe('red light does not ask', () => {
-  test('still for 30, 90 and 150 seconds stays quiet', () => {
+describe('two minutes after parking, ask out loud', () => {
+  test('the wait is two minutes for a walk or a full stop', () => {
+    assert.equal(PARK_REMIND_MS, 2 * 60 * 1000);
+  });
+
+  test('still for 30 and 90 seconds stays quiet, then asks at two minutes', () => {
     const tracker = createTransitionTracker();
     assert.equal(tracker.onActivity('IN_VEHICLE', T0).type, 'ride-started');
-    const rest = tracker.onActivity('STILL', T0 + 1000);
+    const restAt = T0 + 1000;
+    const rest = tracker.onActivity('STILL', restAt);
     assert.equal(rest.type, 'rest');
-    assert.equal(rest.detectedAt, T0 + 1000);
-    for (const seconds of [30, 90, 150]) {
-      assert.equal(tracker.tick(T0 + 1000 + seconds * 1000), null, String(seconds));
-      assert.equal(tracker.getPhase(), 'pending-still');
-    }
-  });
-
-  test('speed near zero for those same waits stays quiet', () => {
-    const tracker = createTransitionTracker();
-    tracker.onSpeed(4, T0);
-    assert.equal(tracker.onSpeed(0, T0 + 1000).type, 'rest');
-    for (const seconds of [30, 90, 150]) {
-      assert.equal(tracker.onSpeed(0.2, T0 + 1000 + seconds * 1000), null);
-    }
-  });
-});
-
-describe('dismount then walk', () => {
-  test('asks once walking has lasted about 15 seconds, at the rest moment', () => {
-    const tracker = createTransitionTracker();
-    tracker.onActivity('IN_VEHICLE', T0);
-    const restAt = T0 + 2000;
-    assert.equal(tracker.onActivity('WALKING', restAt).type, 'rest');
-    assert.equal(tracker.onActivity('WALKING', restAt + WALK_CONFIRM_MS - 1000), null);
-    const decision = tracker.tick(restAt + WALK_CONFIRM_MS);
+    assert.equal(rest.detectedAt, restAt);
+    assert.equal(tracker.tick(restAt + 30 * 1000), null);
+    assert.equal(tracker.tick(restAt + 90 * 1000), null);
+    assert.equal(tracker.getPhase(), 'pending-stop');
+    const decision = tracker.tick(restAt + PARK_REMIND_MS);
     assertPrompt(decision, restAt);
-    assert.equal(WALK_CONFIRM_MS, 15 * 1000);
   });
 
-  test('web walking speed uses the same 15 seconds', () => {
+  test('walking off also asks at two minutes, using the rest moment', () => {
     const tracker = createTransitionTracker();
     tracker.onSpeed(3.2, T0);
-    const restAt = T0 + 1000;
+    const restAt = T0 + 2000;
     assert.equal(tracker.onSpeed(1.2, restAt).type, 'rest');
-    assert.equal(tracker.onSpeed(1.4, restAt + 10 * 1000), null);
-    const decision = tracker.onSpeed(1.3, restAt + WALK_CONFIRM_MS);
+    assert.equal(tracker.onActivity('WALKING', restAt + 30 * 1000), null);
+    const decision = tracker.tick(restAt + PARK_REMIND_MS);
     assertPrompt(decision, restAt);
   });
 
-  test('leaving the vehicle without walking does not ask at 15 seconds', () => {
+  test('leaving the vehicle without a foot event uses the same two minutes', () => {
     const tracker = createTransitionTracker();
     tracker.onActivity('ON_BICYCLE', T0);
-    assert.equal(tracker.onActivity('EXIT_ON_BICYCLE', T0 + 1000).type, 'rest');
-    assert.equal(tracker.tick(T0 + 1000 + WALK_CONFIRM_MS), null);
-    assert.equal(tracker.getPhase(), 'pending-still');
-  });
-});
-
-describe('sitting still after parking', () => {
-  test('asks after three minutes and keeps the rest time', () => {
-    const tracker = createTransitionTracker();
-    tracker.onActivity('IN_VEHICLE', T0);
-    const restAt = T0 + 4000;
-    tracker.onActivity('STILL', restAt);
-    assert.equal(tracker.tick(restAt + STILL_CONFIRM_MS - 1), null);
-    const decision = tracker.tick(restAt + STILL_CONFIRM_MS);
-    assertPrompt(decision, restAt);
-    assert.equal(STILL_CONFIRM_MS, 3 * 60 * 1000);
+    const restAt = T0 + 1000;
+    assert.equal(tracker.onActivity('EXIT_ON_BICYCLE', restAt).type, 'rest');
+    assert.equal(tracker.tick(restAt + 90 * 1000), null);
+    assertPrompt(tracker.tick(restAt + PARK_REMIND_MS), restAt);
   });
 });
 
 describe('riding again cancels the wait', () => {
-  test('a return to the vehicle during the walk wait asks nothing', () => {
+  test('a return to the vehicle before two minutes asks nothing', () => {
     const tracker = createTransitionTracker();
     tracker.onActivity('IN_VEHICLE', T0);
     tracker.onActivity('WALKING', T0 + 1000);
-    const cancel = tracker.onActivity('IN_VEHICLE', T0 + 8000);
+    const cancel = tracker.onActivity('IN_VEHICLE', T0 + 90 * 1000);
     assert.equal(cancel.type, 'cancel-prompt');
     assert.equal(tracker.getPhase(), 'riding');
-    assert.equal(tracker.tick(T0 + 1000 + WALK_CONFIRM_MS), null);
+    assert.equal(tracker.tick(T0 + 1000 + PARK_REMIND_MS), null);
   });
 
-  test('speed picking up during a red light cancels the long wait', () => {
+  test('speed picking up during a stop cancels', () => {
     const tracker = createTransitionTracker();
     tracker.onSpeed(4, T0);
     tracker.onSpeed(0, T0 + 1000);
-    assert.equal(tracker.onSpeed(3, T0 + 90 * 1000).type, 'cancel-prompt');
-    assert.equal(tracker.tick(T0 + 1000 + STILL_CONFIRM_MS), null);
+    assert.equal(tracker.onSpeed(3, T0 + 60 * 1000).type, 'cancel-prompt');
+    assert.equal(tracker.tick(T0 + 1000 + PARK_REMIND_MS), null);
     assert.equal(tracker.getPhase(), 'riding');
   });
 
@@ -117,6 +90,17 @@ describe('riding again cancels the wait', () => {
     assert.equal(tracker.onActivity('STILL', T0 + MIN), null);
     assert.equal(tracker.onSpeed(null, T0), null);
     assert.equal(tracker.getPhase(), 'idle');
+  });
+});
+
+describe('clear the card after navigating back', () => {
+  test('offers once the phone is beside the saved spot', () => {
+    assert.equal(ARRIVAL_CLEAR_METERS, 40);
+    assert.equal(shouldOfferArrivalClear({ navActive: true, meters: 18, alreadyOffered: false }), true);
+    assert.equal(shouldOfferArrivalClear({ navActive: true, meters: 40, alreadyOffered: false }), true);
+    assert.equal(shouldOfferArrivalClear({ navActive: true, meters: 80, alreadyOffered: false }), false);
+    assert.equal(shouldOfferArrivalClear({ navActive: false, meters: 10, alreadyOffered: false }), false);
+    assert.equal(shouldOfferArrivalClear({ navActive: true, meters: 10, alreadyOffered: true }), false);
   });
 });
 

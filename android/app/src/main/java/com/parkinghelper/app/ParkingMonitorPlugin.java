@@ -85,22 +85,53 @@ public class ParkingMonitorPlugin extends Plugin {
     @PluginMethod
     public void start(PluginCall call) {
         ParkingHub.attach(this);
+        if (ParkingHub.hasFineLocation(getContext())) {
+            ParkingLocationService.start(getContext());
+        }
         ParkingHub.restore(getContext());
         if (!ParkingHub.hasActivityPermission(getContext())) {
             JSObject ret = new JSObject();
-            ret.put("ok", false);
-            ret.put("message", "activity recognition not granted");
+            ret.put("ok", true);
+            ret.put("activity", false);
+            ret.put("message", "using speed fallback");
             call.resolve(ret);
             return;
         }
         ParkingHub.registerTransitions(getContext())
-            .addOnSuccessListener(unused -> call.resolve())
+            .addOnSuccessListener(unused -> {
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("activity", true);
+                call.resolve(ret);
+            })
             .addOnFailureListener(err -> {
                 JSObject ret = new JSObject();
-                ret.put("ok", false);
+                ret.put("ok", true);
+                ret.put("activity", false);
                 ret.put("message", err.getMessage());
                 call.resolve(ret);
             });
+    }
+
+    @PluginMethod
+    public void requestBatteryExemption(PluginCall call) {
+        android.content.Context context = getContext();
+        String pkg = context.getPackageName();
+        android.os.PowerManager power = (android.os.PowerManager) context.getSystemService(android.content.Context.POWER_SERVICE);
+        if (power != null && power.isIgnoringBatteryOptimizations(pkg)) {
+            JSObject ret = new JSObject();
+            ret.put("already", true);
+            call.resolve(ret);
+            return;
+        }
+        if (getActivity() == null) {
+            call.resolve();
+            return;
+        }
+        android.content.Intent intent = new android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+        intent.setData(android.net.Uri.parse("package:" + pkg));
+        getActivity().startActivity(intent);
+        call.resolve();
     }
 
     @PluginMethod
