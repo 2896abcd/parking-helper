@@ -7,8 +7,8 @@ android {
         applicationId "com.parkinghelper.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "12.8b"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -44,6 +44,36 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
+
+def repoRoot = rootProject.projectDir.parentFile
+
+tasks.register('syncWebAssets', Exec) {
+    workingDir repoRoot
+    commandLine 'node', 'scripts/sync-www.mjs'
+}
+
+tasks.register('copyWebAssets', Exec) {
+    dependsOn syncWebAssets
+    workingDir repoRoot
+    def cap = new File(repoRoot, 'node_modules/.bin/cap')
+    commandLine cap.absolutePath, 'copy', 'android'
+}
+
+tasks.register('verifyWebAssets') {
+    dependsOn copyWebAssets
+    doLast {
+        def index = file('src/main/assets/public/index.html')
+        def permits = file('src/main/assets/public/js/permits.js')
+        if (!index.exists() || !index.getText('UTF-8').contains('清除記錄')) {
+            throw new GradleException('Stale web assets: index.html is missing 清除記錄. The copy from www/ did not land.')
+        }
+        if (!permits.exists() || !permits.getText('UTF-8').contains('已全部允許')) {
+            throw new GradleException('Stale web assets: js/permits.js is missing 已全部允許. The copy from www/ did not land.')
+        }
+    }
+}
+
+preBuild.dependsOn verifyWebAssets
 
 try {
     def servicesJSON = file('google-services.json')

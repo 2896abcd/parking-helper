@@ -7,7 +7,8 @@
   "scripts": {
     "test": "node --test tests/*.test.mjs",
     "www": "node scripts/sync-www.mjs",
-    "cap:sync": "node scripts/sync-www.mjs && cap sync android"
+    "cap:sync": "node scripts/sync-www.mjs && cap sync android",
+    "apk": "cd android && ./gradlew assembleDebug && cd .. && node scripts/verify-apk.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.3",
