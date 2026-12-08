@@ -98,6 +98,40 @@ try {
   await page.waitForSelector('#btn-park');
   await page.waitForFunction(() => typeof window.onPinSaved === 'function');
 
+  await page.waitForFunction(() => typeof window.__renderPermitSummary === 'function');
+  await page.evaluate(() => {
+    window.__renderPermitSummary({
+      allGranted: false,
+      headline: '鎖屏也能提醒',
+      hint: '請到設定打開：一律允許位置、電池不限制',
+      items: [
+        { label: '位置', granted: true },
+        { label: '一律允許位置', granted: false },
+        { label: '身體活動', granted: true },
+        { label: '通知', granted: true },
+        { label: '電池不限制', granted: false },
+      ],
+    });
+  });
+  await page.locator('#btn-park').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(outDir, 'permit_missing.png') });
+  await page.evaluate(() => {
+    window.__renderPermitSummary({
+      allGranted: true,
+      headline: '✅ 已全部允許，鎖屏也能提醒',
+      hint: '',
+      items: [
+        { label: '位置', granted: true },
+        { label: '一律允許位置', granted: true },
+        { label: '身體活動', granted: true },
+        { label: '通知', granted: true },
+        { label: '電池不限制', granted: true },
+      ],
+    });
+  });
+  await page.screenshot({ path: path.join(outDir, 'permit_ok.png') });
+  await page.evaluate(() => document.getElementById('permit-card').classList.add('hidden'));
+
   await page.click('#btn-park');
   await page.waitForSelector('#last-pin-card:not(.hidden)');
   await page.waitForFunction(() => {

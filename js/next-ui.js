@@ -16,6 +16,7 @@ import {
   samplePolicy,
 } from './activity-transition.js';
 import { isWeakFix } from './indoor.js';
+import { summarizePermits, clearRecordPlan } from './permits.js';
 import {
   normalizeReturnTime,
   planMeetupReminder,
@@ -185,6 +186,8 @@ function renderPinCard() {
   if (!card || !empty || typeof readRecords !== 'function') return;
   const active = readRecords().find(isActiveRecord) || null;
   if (window.STATE) window.STATE.currentRecord = active;
+  const clearMain = $('btn-clear-main');
+  if (clearMain) clearMain.disabled = !active;
   if (!active) {
     card.classList.add('hidden');
     empty.classList.remove('hidden');
@@ -776,31 +779,82 @@ function isNativeApp() {
   return !!(cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform());
 }
 
-function refreshPermitCard() {
+function attachNative() {
+  const cap = window.Capacitor;
+  if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return null;
+  if (typeof cap.registerPlugin !== 'function') return null;
+  if (!nativeMonitor) nativeMonitor = cap.registerPlugin('ParkingMonitor');
+  return nativeMonitor;
+}
+
+function renderPermitSummary(summary) {
   const card = $('permit-card');
-  if (!card) return;
-  const asked = localStorage.getItem('parking_permit_asked') === '1';
-  card.classList.toggle('hidden', !isNativeApp() || asked);
+  const list = $('permit-list');
+  const title = $('permit-title');
+  const hint = $('permit-hint');
+  const button = $('btn-permit');
+  if (!card || !list || !summary) return;
+  card.classList.remove('hidden');
+  card.classList.toggle('is-ready', summary.allGranted);
+  if (title) title.textContent = summary.headline;
+  list.innerHTML = summary.items.map((item) => (
+    `<li class="${item.granted ? 'is-on' : 'is-off'}">${item.granted ? '✅' : '❌'} ${item.label}</li>`
+  )).join('');
+  if (hint) hint.textContent = summary.hint || '';
+  if (button) button.classList.toggle('hidden', summary.allGranted);
+}
+
+async function refreshPermitFromNative() {
+  const monitor = attachNative();
+  if (!monitor || typeof monitor.getPermissionStatus !== 'function') return;
+  try {
+    const status = await monitor.getPermissionStatus();
+    renderPermitSummary(summarizePermits(status));
+    if (status.location && typeof monitor.start === 'function') monitor.start().catch(() => {});
+  } catch (err) {
+    console.warn('permit status', err);
+  }
 }
 
 async function askPermits() {
-  if (!nativeMonitor) {
-    showToast('請用安裝的 App 允許權限', 'info');
+  const monitor = attachNative();
+  if (!monitor) {
+    showToast('網頁版要開著這個畫面才會提醒', 'info');
     return;
   }
   const button = $('btn-permit');
   if (button) button.disabled = true;
   try {
-    await nativeMonitor.ensurePermissions();
-    if (typeof nativeMonitor.requestBatteryExemption === 'function') {
-      await nativeMonitor.requestBatteryExemption();
+    const status = await monitor.getPermissionStatus();
+    const summary = summarizePermits(status);
+    renderPermitSummary(summary);
+    if (!summary.action) return;
+    if (summary.action.kind === 'battery') {
+      await monitor.requestBatteryExemption();
+      showToast('請在下一頁允許不要限制電池', 'info', 4000);
+      return;
     }
-    await nativeMonitor.start();
-    localStorage.setItem('parking_permit_asked', '1');
-    refreshPermitCard();
-    showToast('已送出權限要求。請允許電池不要限制這個 App。', 'success', 4000);
+    if (summary.action.kind === 'settings') {
+      await monitor.openAppSettings();
+      showToast(summary.hint, 'info', 4500);
+      return;
+    }
+    const before = status[summary.action.id];
+    await monitor.requestOne({ id: summary.action.id });
+    const after = await monitor.getPermissionStatus();
+    renderPermitSummary(summarizePermits(after));
+    if (!after[summary.action.id] && before === after[summary.action.id]) {
+      await monitor.openAppSettings();
+      showToast(summary.hint || '請到設定打開缺少的項目', 'info', 4500);
+    }
   } catch (err) {
-    showToast('權限沒有完成，請再按一次', 'warning');
+    console.warn(err);
+    try {
+      await monitor.openAppSettings();
+    } catch (openErr) {
+      console.warn(openErr);
+    }
+    showToast('請到設定打開缺少的項目', 'warning', 4000);
   } finally {
     if (button) button.disabled = false;
   }
@@ -809,9 +863,9 @@ async function askPermits() {
 function openClearPin(reason) {
   const title = $('clear-pin-title');
   if (title) {
-    title.textContent = reason === 'arrived'
-      ? '已到停車位置，要清掉這筆嗎？'
-      : '這筆停車紀錄要清掉嗎？';
+    if (reason === 'arrived') title.textContent = '已到停車位置，要清掉這筆嗎？';
+    else if (reason === 'main') title.textContent = clearRecordPlan(true).confirm;
+    else title.textContent = '這筆停車紀錄要清掉嗎？';
   }
   const modal = $('clear-pin-modal');
   if (modal) modal.classList.remove('hidden');
@@ -834,6 +888,13 @@ function clearActivePin() {
   }
   navReturn = null;
   arrivalOffered = false;
+  if (arrivalTimer) {
+    clearInterval(arrivalTimer);
+    arrivalTimer = null;
+  }
+  if (nativeMonitor && typeof nativeMonitor.cancelReminder === 'function') {
+    nativeMonitor.cancelReminder().catch(() => {});
+  }
   if (window.STATE) window.STATE.currentRecord = null;
   renderPinCard();
   if (typeof showPlaceholder === 'function') showPlaceholder();
@@ -863,11 +924,8 @@ async function setupNative() {
   if (typeof cap.registerPlugin !== 'function') return;
   try {
     nativeMonitor = cap.registerPlugin('ParkingMonitor');
-    refreshPermitCard();
-    if (localStorage.getItem('parking_permit_asked') === '1') {
-      await nativeMonitor.ensurePermissions();
-      await nativeMonitor.start();
-    }
+    nativeMonitor.addListener('resume', () => { refreshPermitFromNative(); });
+    await refreshPermitFromNative();
     nativeMonitor.addListener('sample', (sample) => {
       const pos = positionFrom(sample);
       if (!pos) return;
@@ -884,7 +942,6 @@ async function setupNative() {
     const pending = await nativeMonitor.consumeDecision();
     if (pending && pending.type) handleDecision(pending, null);
   } catch (err) {
-    nativeMonitor = null;
     console.warn('native monitor unavailable', err);
   }
 }
@@ -910,7 +967,6 @@ function bindMeetupScheduler() {
 
 export function startParkingNext() {
   renderPinCard();
-  refreshPermitCard();
   renderMeetup();
   renderPinList();
   adoptMeetupFromRecord();
@@ -927,6 +983,11 @@ export function startParkingNext() {
     openGoogleNav(Number(active.latitude), Number(active.longitude));
   });
   $('btn-clear-pin').addEventListener('click', () => openClearPin('manual'));
+  const clearMain = $('btn-clear-main');
+  if (clearMain) clearMain.addEventListener('click', () => {
+    if (clearMain.disabled) return;
+    openClearPin('main');
+  });
   $('clear-pin-no').addEventListener('click', closeClearPin);
   $('clear-pin-yes').addEventListener('click', clearActivePin);
   const permit = $('btn-permit');
@@ -957,6 +1018,7 @@ export function startParkingNext() {
   $('saved-pin-list').addEventListener('click', onPinListClick);
   document.addEventListener('visibilitychange', () => {
     syncWebProbe();
+    if (document.visibilityState === 'visible') refreshPermitFromNative();
     if (document.visibilityState === 'visible' && nativeMonitor) {
       nativeMonitor.drainSamples().then((drained) => {
         if (drained && Array.isArray(drained.samples) && drained.samples.length) {
@@ -976,6 +1038,7 @@ export function startParkingNext() {
   window.renderPinCard = renderPinCard;
   window.onPinSaved = onPinSaved;
   window.__handleParkingDecision = handleDecision;
+  window.__renderPermitSummary = renderPermitSummary;
   window.applyFixAccuracy = applyFixAccuracy;
   window.syncMeetupTimeFromModal = syncMeetupTimeFromModal;
 }

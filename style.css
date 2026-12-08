@@ -1027,12 +1027,31 @@ img { max-width: 100%; display: block; }
 }
 .pin-wrap {
   display: flex;
+  align-items: center;
   justify-content: center;
+  gap: 14px;
   padding: 18px 0 8px;
 }
+.clear-main {
+  flex: 0 0 108px;
+  min-height: 92px;
+  border: none;
+  border-radius: 18px;
+  background: #fff;
+  color: var(--danger-dark);
+  font-size: 1.2rem;
+  font-weight: 900;
+  line-height: 1.3;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+.clear-main:disabled {
+  opacity: .38;
+  cursor: default;
+}
 .pin-btn {
-  width: 176px;
-  height: 176px;
+  width: 168px;
+  height: 168px;
   border: none;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #9b94ff, #6c63ff 46%, #4f46e5);
@@ -1090,6 +1109,19 @@ img { max-width: 100%; display: block; }
   color: var(--text-secondary);
 }
 .vehicle-note { margin: 10px 2px 14px; text-align: center; }
+.permit-list { list-style: none; display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; }
+.permit-list li {
+  font-size: 1.15rem;
+  font-weight: 800;
+  line-height: 1.4;
+}
+.permit-list li.is-on { color: var(--success-dark); }
+.permit-list li.is-off { color: var(--danger-dark); }
+#permit-card.is-ready {
+  background: #ecfdf3;
+  border: 2px solid #86efac;
+}
+#permit-card.is-ready #permit-title { color: var(--success-dark); }
 .hint-card,
 .pin-card,
 .block {

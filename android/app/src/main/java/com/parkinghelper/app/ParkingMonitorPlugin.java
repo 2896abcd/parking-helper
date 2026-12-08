@@ -1,7 +1,15 @@
 package com.parkinghelper.app;
 
 import android.Manifest;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
+
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -37,6 +45,7 @@ public class ParkingMonitorPlugin extends Plugin {
     protected void handleOnResume() {
         ParkingHub.setResumed(true);
         ParkingHub.restore(getContext());
+        notifyListeners("resume", new JSObject());
     }
 
     @Override
@@ -157,5 +166,105 @@ public class ParkingMonitorPlugin extends Plugin {
     public void ackDecision(PluginCall call) {
         ParkingHub.ack(getContext(), call.getString("id"));
         call.resolve();
+    }
+
+    @PluginMethod
+    public void getPermissionStatus(PluginCall call) {
+        call.resolve(statusObject());
+    }
+
+    @PluginMethod
+    public void requestOne(PluginCall call) {
+        String id = call.getString("id", "");
+        if ("battery".equals(id)) {
+            requestBatteryExemption(call);
+            return;
+        }
+        String alias = aliasFor(id);
+        if (alias == null) {
+            openAppSettings(call);
+            return;
+        }
+        markAsked(id);
+        requestPermissionForAlias(alias, call, "afterOne");
+    }
+
+    @PermissionCallback
+    private void afterOne(PluginCall call) {
+        call.resolve(statusObject());
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (getActivity() != null) getActivity().startActivity(intent);
+        else getContext().startActivity(intent);
+        call.resolve(statusObject());
+    }
+
+    @PluginMethod
+    public void cancelReminder(PluginCall call) {
+        ParkingHub.dismissPin(getContext());
+        call.resolve();
+    }
+
+    private JSObject statusObject() {
+        JSObject ret = new JSObject();
+        boolean location = isGranted(Manifest.permission.ACCESS_FINE_LOCATION)
+            || isGranted(Manifest.permission.ACCESS_COARSE_LOCATION);
+        boolean background = Build.VERSION.SDK_INT < 29 || isGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION);
+        boolean activity = Build.VERSION.SDK_INT < 29 || isGranted(Manifest.permission.ACTIVITY_RECOGNITION);
+        boolean notifications = Build.VERSION.SDK_INT < 33 || isGranted(Manifest.permission.POST_NOTIFICATIONS);
+        PowerManager power = (PowerManager) getContext().getSystemService(android.content.Context.POWER_SERVICE);
+        boolean battery = power != null && power.isIgnoringBatteryOptimizations(getContext().getPackageName());
+        ret.put("location", location);
+        ret.put("background", background);
+        ret.put("activity", activity);
+        ret.put("notifications", notifications);
+        ret.put("battery", battery);
+        ret.put("locationBlocked", !location && isBlocked(Manifest.permission.ACCESS_FINE_LOCATION));
+        ret.put("backgroundBlocked", !background && Build.VERSION.SDK_INT >= 29 && isBlocked(Manifest.permission.ACCESS_BACKGROUND_LOCATION));
+        ret.put("activityBlocked", !activity && Build.VERSION.SDK_INT >= 29 && isBlocked(Manifest.permission.ACTIVITY_RECOGNITION));
+        ret.put("notificationsBlocked", !notifications && Build.VERSION.SDK_INT >= 33 && isBlocked(Manifest.permission.POST_NOTIFICATIONS));
+        return ret;
+    }
+
+    private boolean isGranted(String permission) {
+        return ContextCompat.checkSelfPermission(getContext(), permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean isBlocked(String permission) {
+        if (getActivity() == null) return false;
+        boolean rationale = ActivityCompat.shouldShowRequestPermissionRationale(getActivity(), permission);
+        boolean asked = getContext()
+            .getSharedPreferences("parking_monitor", android.content.Context.MODE_PRIVATE)
+            .getBoolean("asked_" + permission, false);
+        return asked && !rationale;
+    }
+
+    private void markAsked(String id) {
+        android.content.SharedPreferences.Editor editor = getContext()
+            .getSharedPreferences("parking_monitor", android.content.Context.MODE_PRIVATE)
+            .edit();
+        if ("location".equals(id)) {
+            editor.putBoolean("asked_" + Manifest.permission.ACCESS_FINE_LOCATION, true);
+        } else if ("background".equals(id)) {
+            editor.putBoolean("asked_" + Manifest.permission.ACCESS_BACKGROUND_LOCATION, true);
+        } else if ("activity".equals(id)) {
+            editor.putBoolean("asked_" + Manifest.permission.ACTIVITY_RECOGNITION, true);
+        } else if ("notifications".equals(id)) {
+            editor.putBoolean("asked_" + Manifest.permission.POST_NOTIFICATIONS, true);
+        }
+        editor.apply();
+    }
+
+    private String aliasFor(String id) {
+        if ("location".equals(id)) return "location";
+        if ("background".equals(id)) return "background";
+        if ("activity".equals(id)) return "activity";
+        if ("notifications".equals(id)) return "notifications";
+        return null;
     }
 }

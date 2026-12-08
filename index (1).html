@@ -48,6 +48,7 @@
         <h1 class="home-title">停車小幫手</h1>
 
         <div class="pin-wrap">
+          <button type="button" id="btn-clear-main" class="clear-main" disabled>清除記錄</button>
           <button type="button" id="btn-park" class="pin-btn" onclick="parkHere()">
             <svg class="pin-glyph" viewBox="0 0 32 42" aria-hidden="true">
               <path d="M16 1.8C8.8 1.8 3.2 7.3 3.2 14.3 3.2 23.4 16 40.2 16 40.2S28.8 23.4 28.8 14.3C28.8 7.3 23.2 1.8 16 1.8z" fill="#ffffff"/>
@@ -60,9 +61,10 @@
 
         <p class="vehicle-note">停下約 2 分鐘後，會問要不要記住停車位置。機車和汽車都一樣。記的是剛停下的位置。</p>
         <section id="permit-card" class="block hidden">
-          <h2>鎖屏也能提醒</h2>
-          <p class="block-note">請允許位置、身體活動和通知，並不要讓電池限制這個 App。否則鎖屏後問不到。</p>
-          <button type="button" id="btn-permit" class="btn btn-primary btn-full">允許這些權限</button>
+          <h2 id="permit-title">鎖屏也能提醒</h2>
+          <ul id="permit-list" class="permit-list"></ul>
+          <p id="permit-hint" class="block-note"></p>
+          <button type="button" id="btn-permit" class="btn btn-primary btn-full">允許缺少的項目</button>
         </section>
 
         <section id="no-pin-hint" class="hint-card">
