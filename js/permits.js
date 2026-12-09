@@ -8,10 +8,14 @@ export const PERMIT_ROWS = Object.freeze([
   { id: 'background', label: '一律允許位置' },
   { id: 'activity', label: '身體活動' },
   { id: 'notifications', label: '通知' },
+  { id: 'fullscreen', label: '全螢幕提醒' },
   { id: 'battery', label: '電池不限制' },
 ]);
 
-export const PERMIT_OK = '✅ 已全部允許，鎖屏也能提醒';
+export const PERMIT_OK = '✅ 已全部允許';
+
+/** The settings reminder removed when the live list replaced the static note. */
+export const PERMIT_PROMPT = '請允許位置、一律允許位置、身體活動、通知和全螢幕提醒，並不要讓電池限制這個 App。否則鎖屏後問不到。';
 
 export function summarizePermits(status) {
   const source = status || {};
@@ -38,6 +42,7 @@ export function nextPermitAction(items) {
   if (!missing.length) return null;
   const first = missing[0];
   if (first.id === 'battery') return { id: 'battery', kind: 'battery' };
+  if (first.id === 'fullscreen') return { id: 'fullscreen', kind: 'fullscreen' };
   if (first.blocked) return { id: first.id, kind: 'settings' };
   return { id: first.id, kind: 'request' };
 }
@@ -45,7 +50,7 @@ export function nextPermitAction(items) {
 export function permitHint(missing) {
   const labels = (missing || []).map((item) => item.label).filter(Boolean);
   if (!labels.length) return '';
-  return `請到設定打開：${labels.join('、')}`;
+  return `${PERMIT_PROMPT}還缺：${labels.join('、')}。請到設定打開。`;
 }
 
 /** The main-screen clear control is only usable when a spot is saved. */

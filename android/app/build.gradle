@@ -7,8 +7,8 @@ android {
         applicationId "com.parkinghelper.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "12.8b"
+        versionCode 4
+        versionName "12.10"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -64,11 +64,18 @@ tasks.register('verifyWebAssets') {
     doLast {
         def index = file('src/main/assets/public/index.html')
         def permits = file('src/main/assets/public/js/permits.js')
-        if (!index.exists() || !index.getText('UTF-8').contains('清除記錄')) {
-            throw new GradleException('Stale web assets: index.html is missing 清除記錄. The copy from www/ did not land.')
+        def nextUi = file('src/main/assets/public/js/next-ui.js')
+        def indexText = index.exists() ? index.getText('UTF-8') : ''
+        def permitsText = permits.exists() ? permits.getText('UTF-8') : ''
+        def nextText = nextUi.exists() ? nextUi.getText('UTF-8') : ''
+        if (!indexText.contains('清除記錄') || !indexText.contains('12.10-rewind') || !indexText.contains('時間回推位置')) {
+            throw new GradleException('Stale web assets: index.html is missing this build’s rewind or clear text.')
         }
-        if (!permits.exists() || !permits.getText('UTF-8').contains('已全部允許')) {
-            throw new GradleException('Stale web assets: js/permits.js is missing 已全部允許. The copy from www/ did not land.')
+        if (!nextText.contains('請輸入 1 到 120 的整數')) {
+            throw new GradleException('Stale web assets: js/next-ui.js is missing the custom minute prompt.')
+        }
+        if (!permitsText.contains('已全部允許') || !permitsText.contains('全螢幕提醒') || !permitsText.contains('否則鎖屏後問不到')) {
+            throw new GradleException('Stale web assets: js/permits.js is missing the permission prompt.')
         }
     }
 }

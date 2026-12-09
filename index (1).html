@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-TW" translate="no">
+<html lang="zh-TW" translate="no" data-build="12.10-rewind">
 <head>
   <meta charset="UTF-8" />
   <meta name="google" content="notranslate" />
@@ -63,7 +63,7 @@
         <section id="permit-card" class="block hidden">
           <h2 id="permit-title">鎖屏也能提醒</h2>
           <ul id="permit-list" class="permit-list"></ul>
-          <p id="permit-hint" class="block-note"></p>
+          <p id="permit-hint" class="block-note">請允許位置、一律允許位置、身體活動、通知和全螢幕提醒，並不要讓電池限制這個 App。否則鎖屏後問不到。</p>
           <button type="button" id="btn-permit" class="btn btn-primary btn-full">允許缺少的項目</button>
         </section>
 
@@ -89,7 +89,7 @@
         </section>
 
         <section class="block" id="rewind-block">
-          <h2>⏪ 時間回推</h2>
+          <h2>⏪ 時間回推位置</h2>
           <p class="block-note">行程中每 1 分鐘記一次位置，只留最近 2 小時，存在這支手機，不上傳。停下來就不再記。</p>
           <div class="rewind-row">
             <button type="button" class="rewind-btn" data-min="5">5分</button>
@@ -97,9 +97,14 @@
             <button type="button" class="rewind-btn" data-min="15">15分</button>
             <button type="button" class="rewind-btn" data-min="30">30分</button>
           </div>
+          <div class="rewind-custom">
+            <input id="rewind-minutes" class="rewind-minutes" type="text" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="18" aria-label="時間回推位置的分鐘" />
+            <span class="rewind-unit">分鐘</span>
+            <button type="button" id="btn-rewind-custom" class="btn btn-primary">查看</button>
+          </div>
           <div id="rewind-result" class="hidden">
             <p id="rewind-label" class="rewind-label"></p>
-            <div id="rewind-map" class="map-frame" role="img" aria-label="回推的位置"></div>
+            <div id="rewind-map" class="map-frame" role="img" aria-label="時間回推位置"></div>
             <button type="button" id="btn-rewind-nav" class="btn btn-primary btn-full">導航到這裡</button>
           </div>
         </section>

@@ -8,6 +8,7 @@ import {
   pruneTrail,
   ingestSamples,
   lookupMinutesAgo,
+  parseRewindMinutes,
 } from '../js/rewind-buffer.js';
 
 const MIN = 60 * 1000;
@@ -29,6 +30,24 @@ describe('rewind buffer constants', () => {
     assert.equal(RETENTION_MS, 2 * 60 * 60 * 1000);
     assert.deepEqual(PRESETS_MIN, [5, 10, 15, 30]);
     assert.equal(LOOKUP_TOLERANCE_MS, 90 * 1000);
+  });
+});
+
+describe('parseRewindMinutes', () => {
+  test('keeps a whole minute from 1 to 120, including the presets', () => {
+    assert.equal(parseRewindMinutes('1'), 1);
+    assert.equal(parseRewindMinutes('18'), 18);
+    assert.equal(parseRewindMinutes(' 24 '), 24);
+    assert.equal(parseRewindMinutes('018'), 18);
+    assert.equal(parseRewindMinutes('120'), 120);
+    assert.equal(parseRewindMinutes('5'), 5);
+    assert.equal(parseRewindMinutes('30'), 30);
+  });
+
+  test('rejects blank, decimals, words, and minutes outside two hours', () => {
+    for (const raw of ['', '   ', '0', '121', '18.5', '18分', '十八', '1e2', '-5', '12 0']) {
+      assert.equal(parseRewindMinutes(raw), null, raw);
+    }
   });
 });
 

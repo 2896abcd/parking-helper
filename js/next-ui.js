@@ -7,6 +7,7 @@ import {
   PRESETS_MIN,
   ingestSamples,
   lookupMinutesAgo,
+  parseRewindMinutes,
 } from './rewind-buffer.js';
 import {
   createTransitionTracker,
@@ -441,15 +442,28 @@ function onRewind(minutes) {
   const box = $('rewind-result');
   if (!found) {
     rewindTarget = null;
-    box.classList.add('hidden');
+    if (box) box.classList.add('hidden');
     showToast('這段時間沒有記錄。行程中開著這個畫面才會每分鐘記一次。', 'info', 3600);
     return;
   }
   rewindTarget = found;
-  box.classList.remove('hidden');
+  if (box) box.classList.remove('hidden');
   const when = formatClock(found.t);
   $('rewind-label').textContent = `${minutes} 分前（${when}） ${found.lat.toFixed(5)}, ${found.lng.toFixed(5)}`;
   showOnMap('rewind-map', found.lat, found.lng);
+}
+
+function onRewindCustom() {
+  const input = $('rewind-minutes');
+  const minutes = parseRewindMinutes(input ? input.value : '');
+  if (minutes == null) {
+    rewindTarget = null;
+    const box = $('rewind-result');
+    if (box) box.classList.add('hidden');
+    showToast('請輸入 1 到 120 的整數', 'info', 3600);
+    return;
+  }
+  onRewind(minutes);
 }
 
 function saveInlineSlot() {
@@ -787,6 +801,29 @@ function attachNative() {
   return nativeMonitor;
 }
 
+let lastPermitKey = null;
+let permitChain = Promise.resolve();
+
+function revealPermitCard() {
+  if (!isNativeApp()) return;
+  const card = $('permit-card');
+  if (card) card.classList.remove('hidden');
+}
+
+function permitKey(summary) {
+  return (summary.missing || []).map((item) => item.id).join(',');
+}
+
+function settle(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('permit-timeout')), ms);
+    Promise.resolve(promise).then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (err) => { clearTimeout(timer); reject(err); },
+    );
+  });
+}
+
 function renderPermitSummary(summary) {
   const card = $('permit-card');
   const list = $('permit-list');
@@ -804,16 +841,29 @@ function renderPermitSummary(summary) {
   if (button) button.classList.toggle('hidden', summary.allGranted);
 }
 
-async function refreshPermitFromNative() {
+async function readPermitStatus() {
   const monitor = attachNative();
   if (!monitor || typeof monitor.getPermissionStatus !== 'function') return;
+  revealPermitCard();
   try {
     const status = await monitor.getPermissionStatus();
-    renderPermitSummary(summarizePermits(status));
+    const summary = summarizePermits(status);
+    renderPermitSummary(summary);
+    const key = permitKey(summary);
+    if (lastPermitKey !== null && key !== lastPermitKey) {
+      showToast(summary.allGranted ? '已全部允許' : summary.hint, summary.allGranted ? 'success' : 'info', 4500);
+    }
+    lastPermitKey = key;
     if (status.location && typeof monitor.start === 'function') monitor.start().catch(() => {});
   } catch (err) {
     console.warn('permit status', err);
   }
+}
+
+function refreshPermitFromNative() {
+  const run = permitChain.then(() => readPermitStatus());
+  permitChain = run.catch(() => {});
+  return run;
 }
 
 async function askPermits() {
@@ -825,27 +875,56 @@ async function askPermits() {
   const button = $('btn-permit');
   if (button) button.disabled = true;
   try {
-    const status = await monitor.getPermissionStatus();
+    const status = await settle(monitor.getPermissionStatus(), 4000);
     const summary = summarizePermits(status);
     renderPermitSummary(summary);
-    if (!summary.action) return;
-    if (summary.action.kind === 'battery') {
-      await monitor.requestBatteryExemption();
-      showToast('請在下一頁允許不要限制電池', 'info', 4000);
+    lastPermitKey = permitKey(summary);
+    if (!summary.action) {
+      showToast('已全部允許', 'success');
       return;
     }
-    if (summary.action.kind === 'settings') {
-      await monitor.openAppSettings();
+    if (summary.action.kind === 'battery') {
+      await settle(monitor.requestBatteryExemption(), 4000);
       showToast(summary.hint, 'info', 4500);
       return;
     }
-    const before = status[summary.action.id];
-    await monitor.requestOne({ id: summary.action.id });
-    const after = await monitor.getPermissionStatus();
-    renderPermitSummary(summarizePermits(after));
-    if (!after[summary.action.id] && before === after[summary.action.id]) {
-      await monitor.openAppSettings();
+    if (summary.action.kind === 'fullscreen') {
+      const open = typeof monitor.openFullScreenSettings === 'function'
+        ? monitor.openFullScreenSettings()
+        : monitor.openAppSettings();
+      await settle(open, 4000);
+      showToast(summary.hint, 'info', 4500);
+      return;
+    }
+    if (summary.action.kind === 'settings') {
+      await settle(monitor.openAppSettings(), 4000);
       showToast(summary.hint || '請到設定打開缺少的項目', 'info', 4500);
+      return;
+    }
+    const before = !!status[summary.action.id];
+    let after = status;
+    try {
+      after = await settle(monitor.requestOne({ id: summary.action.id }), 15000);
+    } catch (err) {
+      console.warn(err);
+    }
+    if (!after || typeof after.location !== 'boolean') {
+      try {
+        after = await settle(monitor.getPermissionStatus(), 4000);
+      } catch (err) {
+        after = status;
+      }
+    }
+    const next = summarizePermits(after);
+    renderPermitSummary(next);
+    lastPermitKey = permitKey(next);
+    if (next.allGranted) {
+      showToast('已全部允許', 'success');
+      return;
+    }
+    if (!after[summary.action.id] && before === !!after[summary.action.id]) {
+      await settle(monitor.openAppSettings(), 4000);
+      showToast(next.hint || '請到設定打開缺少的項目', 'info', 4500);
     }
   } catch (err) {
     console.warn(err);
@@ -918,6 +997,17 @@ function checkArrival() {
   }, () => {}, { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 });
 }
 
+async function openLaunchParking() {
+  const monitor = attachNative();
+  if (!monitor || typeof monitor.getLaunchParking !== 'function') return;
+  try {
+    const launch = await monitor.getLaunchParking();
+    if (launch && launch.id) handleDecision(launch, null);
+  } catch (err) {
+    console.warn('launch parking', err);
+  }
+}
+
 async function setupNative() {
   const cap = window.Capacitor;
   if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return;
@@ -941,6 +1031,7 @@ async function setupNative() {
     }
     const pending = await nativeMonitor.consumeDecision();
     if (pending && pending.type) handleDecision(pending, null);
+    await openLaunchParking();
   } catch (err) {
     console.warn('native monitor unavailable', err);
   }
@@ -966,6 +1057,7 @@ function bindMeetupScheduler() {
 }
 
 export function startParkingNext() {
+  revealPermitCard();
   renderPinCard();
   renderMeetup();
   renderPinList();
@@ -996,6 +1088,17 @@ export function startParkingNext() {
   document.querySelectorAll('.rewind-btn').forEach((button) => {
     button.addEventListener('click', () => onRewind(Number(button.getAttribute('data-min'))));
   });
+  const rewindCustom = $('btn-rewind-custom');
+  if (rewindCustom) rewindCustom.addEventListener('click', onRewindCustom);
+  const rewindMinutes = $('rewind-minutes');
+  if (rewindMinutes) {
+    rewindMinutes.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        onRewindCustom();
+      }
+    });
+  }
   $('btn-rewind-nav').addEventListener('click', () => {
     if (!rewindTarget) return;
     openGoogleNav(rewindTarget.lat, rewindTarget.lng);
@@ -1018,7 +1121,10 @@ export function startParkingNext() {
   $('saved-pin-list').addEventListener('click', onPinListClick);
   document.addEventListener('visibilitychange', () => {
     syncWebProbe();
-    if (document.visibilityState === 'visible') refreshPermitFromNative();
+    if (document.visibilityState === 'visible') {
+      refreshPermitFromNative();
+      openLaunchParking();
+    }
     if (document.visibilityState === 'visible' && nativeMonitor) {
       nativeMonitor.drainSamples().then((drained) => {
         if (drained && Array.isArray(drained.samples) && drained.samples.length) {

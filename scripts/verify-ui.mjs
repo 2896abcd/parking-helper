@@ -103,12 +103,13 @@ try {
     window.__renderPermitSummary({
       allGranted: false,
       headline: '鎖屏也能提醒',
-      hint: '請到設定打開：一律允許位置、電池不限制',
+      hint: '請允許位置、一律允許位置、身體活動、通知和全螢幕提醒，並不要讓電池限制這個 App。否則鎖屏後問不到。還缺：一律允許位置、全螢幕提醒、電池不限制。請到設定打開。',
       items: [
         { label: '位置', granted: true },
         { label: '一律允許位置', granted: false },
         { label: '身體活動', granted: true },
         { label: '通知', granted: true },
+        { label: '全螢幕提醒', granted: false },
         { label: '電池不限制', granted: false },
       ],
     });
@@ -118,13 +119,14 @@ try {
   await page.evaluate(() => {
     window.__renderPermitSummary({
       allGranted: true,
-      headline: '✅ 已全部允許，鎖屏也能提醒',
+      headline: '✅ 已全部允許',
       hint: '',
       items: [
         { label: '位置', granted: true },
         { label: '一律允許位置', granted: true },
         { label: '身體活動', granted: true },
         { label: '通知', granted: true },
+        { label: '全螢幕提醒', granted: true },
         { label: '電池不限制', granted: true },
       ],
     });
@@ -168,6 +170,21 @@ try {
   await page.waitForSelector('#rewind-result:not(.hidden)');
   const rewindText = await page.locator('#rewind-label').innerText();
   if (!rewindText.includes('10 分前')) errors.push('rewind label missing: ' + rewindText);
+  const rewindTitle = await page.locator('#rewind-block h2').innerText();
+  if (!rewindTitle.includes('時間回推位置') || rewindTitle.includes('時間回推位置位置')) {
+    errors.push('rewind title: ' + rewindTitle);
+  }
+  await page.fill('#rewind-minutes', '18');
+  await page.click('#btn-rewind-custom');
+  await page.waitForFunction(() => (document.getElementById('rewind-label').textContent || '').includes('18 分前'));
+  await page.fill('#rewind-minutes', '18.5');
+  await page.click('#btn-rewind-custom');
+  await page.waitForFunction(() => (document.getElementById('toast').textContent || '').includes('請輸入 1 到 120 的整數'));
+  const hiddenAfterBad = await page.evaluate(() => document.getElementById('rewind-result').classList.contains('hidden'));
+  if (!hiddenAfterBad) errors.push('invalid custom minutes still showed a place');
+  await page.fill('#rewind-minutes', '24');
+  await page.click('#btn-rewind-custom');
+  await page.waitForFunction(() => (document.getElementById('rewind-label').textContent || '').includes('24 分前'));
   await page.waitForSelector('#btn-rewind-nav');
 
   const returnAt = new Date(now + 20 * 60 * 1000);

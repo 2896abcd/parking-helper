@@ -8,6 +8,8 @@ export const INTERVAL_MS = 60 * 1000;
 export const RETENTION_MS = 2 * 60 * 60 * 1000;
 export const LOOKUP_TOLERANCE_MS = 90 * 1000;
 export const PRESETS_MIN = Object.freeze([5, 10, 15, 30]);
+export const REWIND_MIN_MINUTES = 1;
+export const REWIND_MAX_MINUTES = 120;
 
 function isValidPoint(point) {
   if (!point || typeof point !== 'object') return false;
@@ -67,6 +69,18 @@ export function ingestSamples(points, samples, now, intervalMs = INTERVAL_MS) {
  * farther than the tolerance (a gap, not a guess).
  * An equal distance prefers the earlier sample.
  */
+/**
+ * Custom rewind minutes. Only a whole number from 1 to 120.
+ * Blank, decimals, words, and out-of-range values are rejected.
+ */
+export function parseRewindMinutes(raw) {
+  const text = String(raw ?? '').trim();
+  if (!/^[0-9]+$/.test(text)) return null;
+  const minutes = Number(text);
+  if (!Number.isInteger(minutes) || minutes < REWIND_MIN_MINUTES || minutes > REWIND_MAX_MINUTES) return null;
+  return minutes;
+}
+
 export function lookupMinutesAgo(points, minutes, now, toleranceMs = LOOKUP_TOLERANCE_MS) {
   const mins = Number(minutes);
   const at = Number(now);

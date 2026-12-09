@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const apk = path.join(root, 'android/app/build/outputs/apk/debug/app-debug.apk');
-const needles = ['清除記錄', '已全部允許'];
+const needles = ['清除記錄', '已全部允許', '全螢幕提醒', '12.10-rewind', '時間回推位置', '請輸入 1 到 120 的整數', '否則鎖屏後問不到'];
 
 if (!fs.existsSync(apk)) {
   console.error(`missing apk: ${apk}`);

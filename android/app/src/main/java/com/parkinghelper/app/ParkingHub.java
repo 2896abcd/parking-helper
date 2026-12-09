@@ -2,13 +2,13 @@ package com.parkinghelper.app;
 
 import android.Manifest;
 import android.app.PendingIntent;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
 
 import androidx.core.content.ContextCompat;
 
@@ -47,8 +47,6 @@ public final class ParkingHub {
 
     private static ParkingMonitorPlugin plugin;
     private static boolean resumed;
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static Runnable confirmRunnable;
 
     private ParkingHub() {}
 
@@ -153,8 +151,13 @@ public final class ParkingHub {
     static synchronized void onRideStarted(Context context) {
         String phase = prefs(context).getString("phase", PHASE_IDLE);
         boolean pending = PHASE_STOP.equals(phase);
-        if (pending || !PHASE_RIDING.equals(phase)) cancelConfirm();
-        if (pending) dismissOpenPrompt(context);
+        if (pending || !PHASE_RIDING.equals(phase)) cancelConfirm(context);
+        if (pending) {
+            dismissOpenPrompt(context);
+            ParkingLog.event(context, "ride-resumed", "cancelled wait");
+        } else if (!PHASE_RIDING.equals(phase)) {
+            ParkingLog.event(context, "ride-started", "");
+        }
         prefs(context).edit().putString("phase", PHASE_RIDING).remove("pendingSince").apply();
         ParkingLocationService.start(context);
     }
@@ -169,6 +172,7 @@ public final class ParkingHub {
         long now = System.currentTimeMillis();
         beginRest(context, now);
         prefs(context).edit().putString("phase", PHASE_STOP).putLong("pendingSince", now).apply();
+        ParkingLog.event(context, "stop-detected", "since=" + now + " walk=" + walk);
         scheduleConfirm(context, PARK_REMIND_MS);
     }
 
@@ -183,22 +187,66 @@ public final class ParkingHub {
     }
 
     private static void scheduleConfirm(Context context, long delayMs) {
-        cancelConfirm();
+        cancelConfirm(context);
         long delay = Math.max(0L, delayMs);
-        Context app = context.getApplicationContext();
-        confirmRunnable = () -> publishConfirmedPrompt(app);
-        MAIN.postDelayed(confirmRunnable, delay);
+        long since = prefs(context).getLong("pendingSince", 0L);
+        long when = System.currentTimeMillis() + delay;
+        AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (alarms == null) return;
+        PendingIntent pending = alarmIntent(context, since);
+        String mode = "inexact";
+        try {
+            boolean exact = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms();
+            if (exact && Build.VERSION.SDK_INT >= 23) {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending);
+                mode = "exact";
+            } else if (Build.VERSION.SDK_INT >= 23) {
+                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending);
+            } else {
+                alarms.setExact(AlarmManager.RTC_WAKEUP, when, pending);
+                mode = "exact";
+            }
+        } catch (SecurityException err) {
+            if (Build.VERSION.SDK_INT >= 23) {
+                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pending);
+            } else {
+                alarms.set(AlarmManager.RTC_WAKEUP, when, pending);
+            }
+            mode = "inexact-fallback";
+        }
+        ParkingLog.event(context, "reminder-scheduled", mode + " at=" + when + " since=" + since);
     }
 
-    private static void cancelConfirm() {
-        if (confirmRunnable != null) MAIN.removeCallbacks(confirmRunnable);
-        confirmRunnable = null;
+    private static void cancelConfirm(Context context) {
+        AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (alarms == null) return;
+        alarms.cancel(alarmIntent(context, prefs(context).getLong("pendingSince", 0L)));
+    }
+
+    private static PendingIntent alarmIntent(Context context, long since) {
+        Intent intent = new Intent(context, ParkingAlarmReceiver.class);
+        intent.setAction(ParkingAlarmReceiver.ACTION);
+        intent.putExtra(ParkingAlarmReceiver.EXTRA_SINCE, since);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getBroadcast(context, 77, intent, flags);
+    }
+
+    static synchronized void onAlarm(Context context, long since) {
+        String phase = prefs(context).getString("phase", PHASE_IDLE);
+        long pending = prefs(context).getLong("pendingSince", 0L);
+        if (!PHASE_STOP.equals(phase) || (since != 0L && pending != since)) {
+            ParkingLog.event(context, "reminder-skipped", "phase=" + phase + " alarm=" + since + " pending=" + pending);
+            return;
+        }
+        ParkingLog.event(context, "reminder-fired", "since=" + since);
+        publishConfirmedPrompt(context);
     }
 
     static synchronized void publishConfirmedPrompt(Context context) {
         String phase = prefs(context).getString("phase", PHASE_IDLE);
         if (!PHASE_STOP.equals(phase)) return;
-        cancelConfirm();
+        cancelConfirm(context);
         prefs(context).edit().putString("phase", PHASE_IDLE).remove("pendingSince").apply();
         String raw = prefs(context).getString("decision", "");
         JSObject data;
@@ -217,6 +265,7 @@ public final class ParkingHub {
             data = promptObject("dec-" + System.currentTimeMillis(), System.currentTimeMillis());
             prefs(context).edit().putString("decision", data.toString()).apply();
         }
+        ParkingLog.event(context, "reminder-sent", data.getString("id", ""));
         deliverPrompt(context, data, true);
         ParkingLocationService.scheduleStop(context);
     }
@@ -234,8 +283,10 @@ public final class ParkingHub {
 
     private static void deliverPrompt(Context context, JSObject data, boolean notify) {
         ParkingMonitorPlugin current = plugin;
-        if (current != null && resumed) current.emit("decision", data);
-        else if (notify && "prompt".equals(data.getString("type"))) {
+        if (current != null && resumed) {
+            current.emit("decision", data);
+            ParkingLog.event(context, "reminder-dialog", data.getString("id", ""));
+        } else if (notify && "prompt".equals(data.getString("type"))) {
             ParkingLocationService.showPinNotification(context, data);
         }
     }
@@ -323,6 +374,36 @@ public final class ParkingHub {
             prefs(context).edit().remove("decision").apply();
         }
         ParkingLocationService.cancelPinNotification(context);
+    }
+
+    static void rememberLaunch(Context context, Intent intent) {
+        if (intent == null || !"com.parkinghelper.app.OPEN_PARK".equals(intent.getAction())) return;
+        try {
+            org.json.JSONObject json = new org.json.JSONObject();
+            json.put("id", intent.getStringExtra("decisionId"));
+            json.put("type", "prompt");
+            json.put("text", "要記住停車位置嗎？");
+            json.put("accept", "記");
+            json.put("dismiss", "不用");
+            if (intent.hasExtra("lat")) json.put("lat", intent.getDoubleExtra("lat", 0d));
+            if (intent.hasExtra("lng")) json.put("lng", intent.getDoubleExtra("lng", 0d));
+            if (intent.hasExtra("detectedAt")) json.put("detectedAt", intent.getLongExtra("detectedAt", 0L));
+            prefs(context).edit().putString("launch", json.toString()).apply();
+            ParkingLog.event(context, "reminder-opened", intent.getStringExtra("decisionId"));
+        } catch (Exception ignored) {
+            ParkingLog.event(context, "reminder-opened", "unreadable");
+        }
+    }
+
+    static JSObject consumeLaunch(Context context) {
+        String raw = prefs(context).getString("launch", "");
+        prefs(context).edit().remove("launch").apply();
+        if (raw == null || raw.isEmpty()) return null;
+        try {
+            return JSObject.fromJSONObject(new org.json.JSONObject(raw));
+        } catch (Exception err) {
+            return null;
+        }
     }
 
     static void dismissPin(Context context) {

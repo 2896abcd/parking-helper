@@ -12,6 +12,7 @@ const allOn = {
   background: true,
   activity: true,
   notifications: true,
+  fullscreen: true,
   battery: true,
 };
 
@@ -20,7 +21,8 @@ describe('permission card', () => {
     const summary = summarizePermits(allOn);
     assert.equal(summary.allGranted, true);
     assert.equal(summary.headline, PERMIT_OK);
-    assert.equal(summary.headline, '✅ 已全部允許，鎖屏也能提醒');
+    assert.equal(summary.headline, '✅ 已全部允許');
+    assert.equal(summary.hint, '');
     assert.equal(summary.action, null);
     assert.equal(summary.items.every((item) => item.granted), true);
   });
@@ -31,6 +33,9 @@ describe('permission card', () => {
     assert.deepEqual(summary.action, { id: 'notifications', kind: 'request' });
     assert.match(summary.hint, /通知/);
     assert.match(summary.hint, /電池不限制/);
+    assert.match(summary.hint, /請允許位置/);
+    assert.match(summary.hint, /否則鎖屏後問不到/);
+    assert.match(summary.hint, /請到設定打開/);
   });
 
   test('a permanently denied permission opens the app settings', () => {
@@ -47,6 +52,13 @@ describe('permission card', () => {
     assert.deepEqual(summary.action, { id: 'battery', kind: 'battery' });
     assert.equal(summary.items.find((item) => item.id === 'location').granted, true);
     assert.equal(summary.items.find((item) => item.id === 'battery').granted, false);
+  });
+
+  test('a missing full-screen reminder opens its own settings page', () => {
+    const summary = summarizePermits({ ...allOn, fullscreen: false });
+    assert.equal(summary.allGranted, false);
+    assert.deepEqual(summary.action, { id: 'fullscreen', kind: 'fullscreen' });
+    assert.match(summary.hint, /全螢幕提醒/);
   });
 
   test('background location is its own row after ordinary location', () => {

@@ -1152,6 +1152,36 @@ img { max-width: 100%; display: block; }
   margin-top: 12px;
 }
 .rewind-row { grid-template-columns: repeat(4, 1fr); }
+.rewind-custom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+.rewind-minutes {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  font-size: 1.25rem;
+  font-weight: 800;
+  text-align: center;
+  color: var(--text-primary);
+  background: #fff;
+}
+.rewind-unit {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--text-secondary);
+}
+.rewind-custom .btn {
+  min-height: 52px;
+  margin-top: 0;
+  padding: 0 16px;
+  white-space: nowrap;
+}
 .pair-row { grid-template-columns: 1fr 1fr; }
 .rewind-btn,
 .pair-row .btn,

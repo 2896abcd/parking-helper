@@ -72,13 +72,20 @@ public class ParkingLocationService extends Service {
             .setContentText(prompt ? "記，或不用。" : "停車小幫手已安靜記下這個位置。")
             .setAutoCancel(true);
         if (prompt) {
-            builder.setContentText("按下「記」會存剛停下的位置。")
+            builder.setContentText("按下「記」會存剛停下的位置。點一下可打開這次停車。")
+                .setContentIntent(openAppIntent(context, data))
                 .addAction(0, "記", actionIntent(context, "com.parkinghelper.app.PIN_YES"))
                 .addAction(0, "不用", actionIntent(context, "com.parkinghelper.app.PIN_NO"))
                 .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setDefaults(NotificationCompat.DEFAULT_ALL);
+            if (canUseFullScreen(context)) {
+                builder.setFullScreenIntent(askScreenIntent(context, data), true);
+                ParkingLog.event(context, "reminder-fullscreen", data.getString("id", ""));
+            } else {
+                ParkingLog.event(context, "reminder-notification", data.getString("id", ""));
+            }
         } else {
             builder.setPriority(NotificationCompat.PRIORITY_LOW);
         }
@@ -88,6 +95,42 @@ public class ParkingLocationService extends Service {
     static void cancelPinNotification(Context context) {
         NotificationManager manager = (NotificationManager) context.getSystemService(NOTIFICATION_SERVICE);
         if (manager != null) manager.cancel(PIN_NOTIFICATION);
+    }
+
+    private static boolean canUseFullScreen(Context context) {
+        if (Build.VERSION.SDK_INT < 34) return true;
+        NotificationManager manager = (NotificationManager) context.getSystemService(NOTIFICATION_SERVICE);
+        return manager != null && manager.canUseFullScreenIntent();
+    }
+
+    private static PendingIntent openAppIntent(Context context, JSObject data) {
+        Intent intent = new Intent(context, MainActivity.class);
+        intent.setAction("com.parkinghelper.app.OPEN_PARK");
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        putParkExtras(intent, data);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getActivity(context, 78, intent, flags);
+    }
+
+    private static PendingIntent askScreenIntent(Context context, JSObject data) {
+        Intent intent = new Intent(context, ParkingAskActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        putParkExtras(intent, data);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getActivity(context, 79, intent, flags);
+    }
+
+    private static void putParkExtras(Intent intent, JSObject data) {
+        intent.putExtra("decisionId", data.getString("id", ""));
+        try {
+            if (data.has("lat")) intent.putExtra("lat", data.getDouble("lat"));
+            if (data.has("lng")) intent.putExtra("lng", data.getDouble("lng"));
+            if (data.has("detectedAt")) intent.putExtra("detectedAt", data.getLong("detectedAt"));
+        } catch (Exception ignored) {
+            /* the notification can still open the app without coordinates */
+        }
     }
 
     private static PendingIntent actionIntent(Context context, String action) {
