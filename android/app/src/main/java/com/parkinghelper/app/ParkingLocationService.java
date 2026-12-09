@@ -145,7 +145,7 @@ public class ParkingLocationService extends Service {
     public void onCreate() {
         super.onCreate();
         ensureChannels(this);
-        Notification notification = tripNotification("停下約 2 分鐘後會問要不要記住");
+        Notification notification = tripNotification("停下約 3 分鐘後會問要不要記住");
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(TRIP_NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
         } else {
@@ -225,11 +225,12 @@ public class ParkingLocationService extends Service {
             trip.setDescription("行程中每分鐘記一次位置，只留兩小時。");
             manager.createNotificationChannel(trip);
         }
-        if (manager.getNotificationChannel(CHANNEL_PIN) == null) {
-            NotificationChannel pin = new NotificationChannel(CHANNEL_PIN, "停車提醒", NotificationManager.IMPORTANCE_HIGH);
-            pin.setDescription("停下約 2 分鐘後詢問要不要記住停車位置。");
+        NotificationChannel pin = manager.getNotificationChannel(CHANNEL_PIN);
+        if (pin == null) {
+            pin = new NotificationChannel(CHANNEL_PIN, "停車提醒", NotificationManager.IMPORTANCE_HIGH);
             pin.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-            manager.createNotificationChannel(pin);
         }
+        pin.setDescription("停下約 3 分鐘後詢問要不要記住停車位置。");
+        manager.createNotificationChannel(pin);
     }
 }

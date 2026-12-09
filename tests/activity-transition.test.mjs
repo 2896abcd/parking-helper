@@ -25,12 +25,12 @@ function assertPrompt(decision, at) {
   assert.equal(decision.notify, undefined);
 }
 
-describe('two minutes after parking, ask out loud', () => {
-  test('the wait is two minutes for a walk or a full stop', () => {
-    assert.equal(PARK_REMIND_MS, 2 * 60 * 1000);
+describe('three minutes after parking, ask out loud', () => {
+  test('the wait is three minutes for a walk or a full stop', () => {
+    assert.equal(PARK_REMIND_MS, 3 * 60 * 1000);
   });
 
-  test('still for 30 and 90 seconds stays quiet, then asks at two minutes', () => {
+  test('still for 30 and 90 seconds stays quiet, then asks at three minutes', () => {
     const tracker = createTransitionTracker();
     assert.equal(tracker.onActivity('IN_VEHICLE', T0).type, 'ride-started');
     const restAt = T0 + 1000;
@@ -39,12 +39,13 @@ describe('two minutes after parking, ask out loud', () => {
     assert.equal(rest.detectedAt, restAt);
     assert.equal(tracker.tick(restAt + 30 * 1000), null);
     assert.equal(tracker.tick(restAt + 90 * 1000), null);
+    assert.equal(tracker.tick(restAt + 2 * 60 * 1000), null);
     assert.equal(tracker.getPhase(), 'pending-stop');
     const decision = tracker.tick(restAt + PARK_REMIND_MS);
     assertPrompt(decision, restAt);
   });
 
-  test('walking off also asks at two minutes, using the rest moment', () => {
+  test('walking off also asks at three minutes, using the rest moment', () => {
     const tracker = createTransitionTracker();
     tracker.onSpeed(3.2, T0);
     const restAt = T0 + 2000;
@@ -54,7 +55,7 @@ describe('two minutes after parking, ask out loud', () => {
     assertPrompt(decision, restAt);
   });
 
-  test('leaving the vehicle without a foot event uses the same two minutes', () => {
+  test('leaving the vehicle without a foot event uses the same three minutes', () => {
     const tracker = createTransitionTracker();
     tracker.onActivity('ON_BICYCLE', T0);
     const restAt = T0 + 1000;
@@ -65,7 +66,7 @@ describe('two minutes after parking, ask out loud', () => {
 });
 
 describe('riding again cancels the wait', () => {
-  test('a return to the vehicle before two minutes asks nothing', () => {
+  test('a return to the vehicle before three minutes asks nothing', () => {
     const tracker = createTransitionTracker();
     tracker.onActivity('IN_VEHICLE', T0);
     tracker.onActivity('WALKING', T0 + 1000);

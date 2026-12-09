@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const apk = path.join(root, 'android/app/build/outputs/apk/debug/app-debug.apk');
-const needles = ['清除記錄', '已全部允許', '全螢幕提醒', '12.10-rewind', '時間回推位置', '請輸入 1 到 120 的整數', '否則鎖屏後問不到'];
+const needles = ['清除記錄', '已全部允許', '全螢幕提醒', '12.11-remind', '時間回推位置', '請輸入 1 到 120 的整數', '否則鎖屏後問不到', '停下約 3 分鐘'];
+const forbidden = ['停下約 2 分鐘'];
 
 if (!fs.existsSync(apk)) {
   console.error(`missing apk: ${apk}`);
@@ -18,9 +19,18 @@ if (!fs.existsSync(apk)) {
 }
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parking-apk-'));
-execSync(`unzip -q -o ${JSON.stringify(apk)} "assets/public/*" -d ${JSON.stringify(dir)}`, { stdio: 'inherit' });
+execSync(`unzip -q -o ${JSON.stringify(apk)} "assets/public/*" "*.dex" -d ${JSON.stringify(dir)}`, { stdio: 'inherit' });
 
 const hits = [];
+const stale = [];
+function scan(rel, asText) {
+  for (const needle of needles) {
+    if (asText.includes(needle)) hits.push(`${rel}: ${needle}`);
+  }
+  for (const old of forbidden) {
+    if (asText.includes(old)) stale.push(`${rel}: ${old}`);
+  }
+}
 function walk(folder) {
   for (const name of fs.readdirSync(folder)) {
     const full = path.join(folder, name);
@@ -28,21 +38,18 @@ function walk(folder) {
       walk(full);
       continue;
     }
-    const text = fs.readFileSync(full);
-    const asText = text.toString('utf8');
-    for (const needle of needles) {
-      if (asText.includes(needle)) {
-        const rel = path.relative(dir, full);
-        hits.push(`${rel}: ${needle}`);
-      }
-    }
+    scan(path.relative(dir, full), fs.readFileSync(full).toString('utf8'));
   }
 }
 walk(path.join(dir, 'assets/public'));
+for (const name of fs.readdirSync(dir).filter((entry) => entry.endsWith('.dex'))) {
+  scan(name, fs.readFileSync(path.join(dir, name)).toString('utf8'));
+}
 
 console.log(hits.join('\n'));
 const missing = needles.filter((needle) => !hits.some((line) => line.endsWith(needle)));
-if (missing.length) {
-  console.error(`APK is missing web text: ${missing.join(', ')}`);
+if (missing.length || stale.length) {
+  if (missing.length) console.error(`APK is missing text: ${missing.join(', ')}`);
+  if (stale.length) console.error(`APK still has the two-minute reminder:\n${stale.join('\n')}`);
   process.exit(1);
 }

@@ -1,13 +1,13 @@
 /**
  * Ride-to-stop detection. Motorcycle and car share one flow.
- * About two minutes after the vehicle stops, ask out loud.
+ * About three minutes after the vehicle stops, ask out loud.
  * Riding again before that cancels the wait.
  * 記 keeps the fix from the moment the vehicle first came to rest.
  */
 
 export const RIDE_SPEED_MPS = 2.5;
 export const STOP_SPEED_MPS = 0.7;
-export const PARK_REMIND_MS = 2 * 60 * 1000;
+export const PARK_REMIND_MS = 3 * 60 * 1000;
 export const STOP_UPGRADE_MS = 8000;
 export const ARRIVAL_CLEAR_METERS = 40;
 export const CAR_PROMPT_TEXT = '要記住停車位置嗎？';

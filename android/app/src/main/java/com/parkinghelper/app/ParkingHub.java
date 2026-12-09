@@ -35,7 +35,7 @@ import java.util.List;
  * Trail samples are balanced, one per minute, kept two hours.
  */
 public final class ParkingHub {
-    static final long PARK_REMIND_MS = 2 * 60 * 1000L;
+    static final long PARK_REMIND_MS = 3 * 60 * 1000L;
     static final long STOP_UPGRADE_MS = 8 * 1000L;
     static final long RETENTION_MS = 2 * 60 * 60 * 1000L;
     static final long SAMPLE_BUCKET_MS = 60 * 1000L;
