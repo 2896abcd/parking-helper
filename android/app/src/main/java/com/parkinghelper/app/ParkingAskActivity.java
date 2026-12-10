@@ -33,6 +33,8 @@ public class ParkingAskActivity extends Activity {
             line = "剛停下的位置";
         }
         place.setText(line);
+        ((android.widget.Button) findViewById(R.id.ask_no)).setText("不用");
+        ((android.widget.Button) findViewById(R.id.ask_yes)).setText("記住");
         findViewById(R.id.ask_no).setOnClickListener(view -> {
             ParkingHub.dismissPin(this);
             ParkingLog.event(this, "reminder-dismissed", "fullscreen");

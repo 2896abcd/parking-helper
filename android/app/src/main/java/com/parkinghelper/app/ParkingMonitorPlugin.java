@@ -206,6 +206,23 @@ public class ParkingMonitorPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openPopupSettings(PluginCall call) {
+        ParkingLocationService.ensureAlertChannel(getContext());
+        Intent intent = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS);
+        intent.putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName());
+        intent.putExtra(Settings.EXTRA_CHANNEL_ID, ParkingLocationService.CHANNEL_ALERT);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            if (getActivity() != null) getActivity().startActivity(intent);
+            else getContext().startActivity(intent);
+        } catch (Exception err) {
+            openAppSettings(call);
+            return;
+        }
+        call.resolve(statusObject());
+    }
+
+    @PluginMethod
     public void openFullScreenSettings(PluginCall call) {
         if (Build.VERSION.SDK_INT >= 34) {
             Intent intent = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT);
@@ -240,14 +257,15 @@ public class ParkingMonitorPlugin extends Plugin {
         boolean background = Build.VERSION.SDK_INT < 29 || isGranted(Manifest.permission.ACCESS_BACKGROUND_LOCATION);
         boolean activity = Build.VERSION.SDK_INT < 29 || isGranted(Manifest.permission.ACTIVITY_RECOGNITION);
         boolean notifications = Build.VERSION.SDK_INT < 33 || isGranted(Manifest.permission.POST_NOTIFICATIONS);
-        android.app.NotificationManager notices = (android.app.NotificationManager) getContext().getSystemService(android.content.Context.NOTIFICATION_SERVICE);
-        boolean fullscreen = Build.VERSION.SDK_INT < 34 || (notices != null && notices.canUseFullScreenIntent());
+        boolean popup = ParkingLocationService.headsUpEnabled(getContext());
+        boolean fullscreen = ParkingLocationService.canUseFullScreen(getContext());
         PowerManager power = (PowerManager) getContext().getSystemService(android.content.Context.POWER_SERVICE);
         boolean battery = power != null && power.isIgnoringBatteryOptimizations(getContext().getPackageName());
         ret.put("location", location);
         ret.put("background", background);
         ret.put("activity", activity);
         ret.put("notifications", notifications);
+        ret.put("popup", popup);
         ret.put("fullscreen", fullscreen);
         ret.put("battery", battery);
         ret.put("locationBlocked", !location && isBlocked(Manifest.permission.ACCESS_FINE_LOCATION));

@@ -103,13 +103,14 @@ try {
     window.__renderPermitSummary({
       allGranted: false,
       headline: '鎖屏也能提醒',
-      hint: '請允許位置、一律允許位置、身體活動、通知和全螢幕提醒，並不要讓電池限制這個 App。否則鎖屏後問不到。還缺：一律允許位置、全螢幕提醒、電池不限制。請到設定打開。',
+      hint: '請允許位置、一律允許位置、身體活動、通知、彈出通知和全螢幕通知，並不要讓電池限制這個 App。否則鎖屏後問不到。還缺：一律允許位置、彈出通知、全螢幕通知、電池不限制。請到設定打開。',
       items: [
         { label: '位置', granted: true },
         { label: '一律允許位置', granted: false },
         { label: '身體活動', granted: true },
         { label: '通知', granted: true },
-        { label: '全螢幕提醒', granted: false },
+        { label: '彈出通知', granted: false },
+        { label: '全螢幕通知', granted: false },
         { label: '電池不限制', granted: false },
       ],
     });
@@ -126,7 +127,8 @@ try {
         { label: '一律允許位置', granted: true },
         { label: '身體活動', granted: true },
         { label: '通知', granted: true },
-        { label: '全螢幕提醒', granted: true },
+        { label: '彈出通知', granted: true },
+        { label: '全螢幕通知', granted: true },
         { label: '電池不限制', granted: true },
       ],
     });
@@ -224,7 +226,7 @@ try {
   if (prompt !== '要記住停車位置嗎？') errors.push('prompt text: ' + prompt);
   const yes = await page.locator('#car-prompt-yes').innerText();
   const no = await page.locator('#car-prompt-no').innerText();
-  if (yes !== '記' || no !== '不用') errors.push(`buttons ${yes}/${no}`);
+  if (yes !== '記住' || no !== '不用') errors.push(`buttons ${yes}/${no}`);
   await page.evaluate(() => {
     document.getElementById('toast').classList.add('hidden');
     const modal = document.getElementById('car-prompt-modal');

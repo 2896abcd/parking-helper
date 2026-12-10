@@ -29,9 +29,13 @@ import com.google.android.gms.location.Priority;
 public class ParkingLocationService extends Service {
     static final int TRIP_NOTIFICATION = 42;
     static final int PIN_NOTIFICATION = 43;
+    static final int ALERT_NOTIFICATION = 44;
     static final String CHANNEL_TRIP = "trip";
     static final String CHANNEL_PIN = "pin";
+    /** New id. Android will not raise the importance of the old "pin" channel. */
+    static final String CHANNEL_ALERT = "park-popup";
     static final long IDLE_STOP_MS = 3 * 60 * 1000L;
+    private static final long[] ALERT_VIBRATION = new long[] { 0, 280, 160, 280 };
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Runnable stopRunnable;
@@ -66,38 +70,69 @@ public class ParkingLocationService extends Service {
         NotificationManager manager = (NotificationManager) context.getSystemService(NOTIFICATION_SERVICE);
         ensureChannels(context);
         boolean prompt = "prompt".equals(data.getString("type"));
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, prompt ? CHANNEL_PIN : CHANNEL_TRIP)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-            .setContentTitle(prompt ? "要記住停車位置嗎？" : "已自動記下停車位置")
-            .setContentText(prompt ? "記，或不用。" : "停車小幫手已安靜記下這個位置。")
-            .setAutoCancel(true);
-        if (prompt) {
-            builder.setContentText("按下「記」會存剛停下的位置。點一下可打開這次停車。")
-                .setContentIntent(openAppIntent(context, data))
-                .addAction(0, "記", actionIntent(context, "com.parkinghelper.app.PIN_YES"))
-                .addAction(0, "不用", actionIntent(context, "com.parkinghelper.app.PIN_NO"))
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(NotificationCompat.CATEGORY_ALARM)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setDefaults(NotificationCompat.DEFAULT_ALL);
-            if (canUseFullScreen(context)) {
-                builder.setFullScreenIntent(askScreenIntent(context, data), true);
-                ParkingLog.event(context, "reminder-fullscreen", data.getString("id", ""));
-            } else {
-                ParkingLog.event(context, "reminder-notification", data.getString("id", ""));
-            }
-        } else {
-            builder.setPriority(NotificationCompat.PRIORITY_LOW);
+        if (!prompt) {
+            NotificationCompat.Builder quiet = new NotificationCompat.Builder(context, CHANNEL_TRIP)
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setContentTitle("已自動記下停車位置")
+                .setContentText("停車小幫手已安靜記下這個位置。")
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW);
+            manager.notify(PIN_NOTIFICATION, quiet.build());
+            return;
         }
-        manager.notify(PIN_NOTIFICATION, builder.build());
+        ensureAlertChannel(context);
+        boolean locked = screenLockedOrOff(context);
+        boolean full = locked && canUseFullScreen(context);
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ALERT)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentTitle("要記住停車位置嗎？")
+            .setContentText("按下「記」會存剛停下的位置。點一下可打開這次停車。")
+            .setContentIntent(openAppIntent(context, data))
+            .addAction(0, "記", actionIntent(context, "com.parkinghelper.app.PIN_YES"))
+            .addAction(0, "不用", actionIntent(context, "com.parkinghelper.app.PIN_NO"))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setVibrate(ALERT_VIBRATION)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false);
+        if (full) {
+            builder.setFullScreenIntent(askScreenIntent(context, data), true);
+            ParkingLog.event(context, "reminder-fullscreen", data.getString("id", ""));
+        } else {
+            ParkingLog.event(context, locked ? "reminder-locked-banner" : "reminder-notification", data.getString("id", ""));
+        }
+        manager.notify(ALERT_NOTIFICATION, builder.build());
     }
 
     static void cancelPinNotification(Context context) {
         NotificationManager manager = (NotificationManager) context.getSystemService(NOTIFICATION_SERVICE);
-        if (manager != null) manager.cancel(PIN_NOTIFICATION);
+        if (manager == null) return;
+        manager.cancel(PIN_NOTIFICATION);
+        manager.cancel(ALERT_NOTIFICATION);
     }
 
-    private static boolean canUseFullScreen(Context context) {
+    static boolean headsUpEnabled(Context context) {
+        NotificationManager manager = (NotificationManager) context.getSystemService(NOTIFICATION_SERVICE);
+        if (manager == null) return false;
+        if (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled()) return false;
+        if (Build.VERSION.SDK_INT < 26) return true;
+        ensureAlertChannel(context);
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL_ALERT);
+        if (channel == null || channel.getImportance() < NotificationManager.IMPORTANCE_HIGH) return false;
+        return channel.getSound() != null || channel.shouldVibrate();
+    }
+
+    private static boolean screenLockedOrOff(Context context) {
+        android.os.PowerManager power = (android.os.PowerManager) context.getSystemService(POWER_SERVICE);
+        boolean off = power == null || !power.isInteractive();
+        android.app.KeyguardManager keyguard = (android.app.KeyguardManager) context.getSystemService(KEYGUARD_SERVICE);
+        boolean locked = keyguard != null && keyguard.isKeyguardLocked();
+        return off || locked;
+    }
+
+    static boolean canUseFullScreen(Context context) {
         if (Build.VERSION.SDK_INT < 34) return true;
         NotificationManager manager = (NotificationManager) context.getSystemService(NOTIFICATION_SERVICE);
         return manager != null && manager.canUseFullScreenIntent();
@@ -220,17 +255,40 @@ public class ParkingLocationService extends Service {
     private static void ensureChannels(Context context) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager manager = (NotificationManager) context.getSystemService(NOTIFICATION_SERVICE);
+        if (manager == null) return;
         if (manager.getNotificationChannel(CHANNEL_TRIP) == null) {
             NotificationChannel trip = new NotificationChannel(CHANNEL_TRIP, "行程記錄", NotificationManager.IMPORTANCE_LOW);
             trip.setDescription("行程中每分鐘記一次位置，只留兩小時。");
             manager.createNotificationChannel(trip);
         }
-        NotificationChannel pin = manager.getNotificationChannel(CHANNEL_PIN);
-        if (pin == null) {
-            pin = new NotificationChannel(CHANNEL_PIN, "停車提醒", NotificationManager.IMPORTANCE_HIGH);
-            pin.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        ensureAlertChannel(context);
+    }
+
+    static void ensureAlertChannel(Context context) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager manager = (NotificationManager) context.getSystemService(NOTIFICATION_SERVICE);
+        if (manager == null) return;
+        if (manager.getNotificationChannel(CHANNEL_ALERT) == null) {
+            NotificationChannel alert = new NotificationChannel(
+                CHANNEL_ALERT,
+                "停車彈出提醒",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            alert.setDescription("停下約 3 分鐘後，在畫面上彈出要不要記住。");
+            alert.enableVibration(true);
+            alert.setVibrationPattern(ALERT_VIBRATION);
+            alert.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            alert.setSound(
+                android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION),
+                new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            );
+            manager.createNotificationChannel(alert);
         }
-        pin.setDescription("停下約 3 分鐘後詢問要不要記住停車位置。");
-        manager.createNotificationChannel(pin);
+        if (manager.getNotificationChannel(CHANNEL_PIN) != null) {
+            manager.deleteNotificationChannel(CHANNEL_PIN);
+        }
     }
 }

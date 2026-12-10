@@ -888,6 +888,14 @@ async function askPermits() {
       showToast(summary.hint, 'info', 4500);
       return;
     }
+    if (summary.action.kind === 'popup') {
+      const open = typeof monitor.openPopupSettings === 'function'
+        ? monitor.openPopupSettings()
+        : monitor.openAppSettings();
+      await settle(open, 4000);
+      showToast(summary.hint || '請把彈出通知打開', 'info', 4500);
+      return;
+    }
     if (summary.action.kind === 'fullscreen') {
       const open = typeof monitor.openFullScreenSettings === 'function'
         ? monitor.openFullScreenSettings()
@@ -1014,7 +1022,10 @@ async function setupNative() {
   if (typeof cap.registerPlugin !== 'function') return;
   try {
     nativeMonitor = cap.registerPlugin('ParkingMonitor');
-    nativeMonitor.addListener('resume', () => { refreshPermitFromNative(); });
+    nativeMonitor.addListener('resume', () => {
+      refreshPermitFromNative();
+      openLaunchParking();
+    });
     await refreshPermitFromNative();
     nativeMonitor.addListener('sample', (sample) => {
       const pos = positionFrom(sample);

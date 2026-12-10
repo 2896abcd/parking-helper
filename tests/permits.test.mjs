@@ -12,6 +12,7 @@ const allOn = {
   background: true,
   activity: true,
   notifications: true,
+  popup: true,
   fullscreen: true,
   battery: true,
 };
@@ -54,11 +55,18 @@ describe('permission card', () => {
     assert.equal(summary.items.find((item) => item.id === 'battery').granted, false);
   });
 
+  test('a missing pop-up channel opens that channel’s settings', () => {
+    const summary = summarizePermits({ ...allOn, popup: false });
+    assert.equal(summary.allGranted, false);
+    assert.deepEqual(summary.action, { id: 'popup', kind: 'popup' });
+    assert.match(summary.hint, /彈出通知/);
+  });
+
   test('a missing full-screen reminder opens its own settings page', () => {
     const summary = summarizePermits({ ...allOn, fullscreen: false });
     assert.equal(summary.allGranted, false);
     assert.deepEqual(summary.action, { id: 'fullscreen', kind: 'fullscreen' });
-    assert.match(summary.hint, /全螢幕提醒/);
+    assert.match(summary.hint, /全螢幕通知/);
   });
 
   test('background location is its own row after ordinary location', () => {
