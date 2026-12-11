@@ -32,11 +32,8 @@ describe('permission card', () => {
     const summary = summarizePermits({ ...allOn, notifications: false, battery: false });
     assert.equal(summary.allGranted, false);
     assert.deepEqual(summary.action, { id: 'notifications', kind: 'request' });
-    assert.match(summary.hint, /通知/);
-    assert.match(summary.hint, /電池不限制/);
-    assert.match(summary.hint, /請允許位置/);
-    assert.match(summary.hint, /否則鎖屏後問不到/);
-    assert.match(summary.hint, /請到設定打開/);
+    assert.equal(summary.hint, '還缺：通知、電池不限制');
+    assert.equal(summary.items.filter((item) => !item.granted).map((item) => item.label).join('、'), '通知、電池不限制');
   });
 
   test('a permanently denied permission opens the app settings', () => {

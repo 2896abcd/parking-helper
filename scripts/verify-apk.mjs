@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const apk = path.join(root, 'android/app/build/outputs/apk/debug/app-debug.apk');
-const needles = ['清除記錄', '已全部允許', '彈出通知', '全螢幕通知', '12.12-popup', '時間回推位置', '請輸入 1 到 120 的整數', '否則鎖屏後問不到', '停下約 3 分鐘', 'park-popup', '記住'];
+const needles = ['清除記錄', '已全部允許', '彈出通知', '全螢幕通知', '12.13-return', '時間回推位置', '請輸入 1 到 120 的整數', '停下約 3 分鐘', 'park-popup', '記住', '剛才停下的位置', '還缺：'];
 const forbidden = ['停下約 2 分鐘'];
 
 if (!fs.existsSync(apk)) {

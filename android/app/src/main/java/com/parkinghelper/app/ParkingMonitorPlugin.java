@@ -200,6 +200,12 @@ public class ParkingMonitorPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getRecentStop(PluginCall call) {
+        JSObject stop = ParkingHub.recentStop(getContext());
+        call.resolve(stop == null ? new JSObject() : stop);
+    }
+
+    @PluginMethod
     public void getLaunchParking(PluginCall call) {
         JSObject launch = ParkingHub.consumeLaunch(getContext());
         call.resolve(launch == null ? new JSObject() : launch);

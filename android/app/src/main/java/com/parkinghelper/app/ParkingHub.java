@@ -182,6 +182,14 @@ public final class ParkingHub {
         data.put("type", "rest");
         prefs(context).edit().putString("decision", data.toString()).putLong("restAt", now).apply();
         captureStopLocation(context, id, now);
+        if (prefs(context).contains("fixLat")) {
+            rememberStopCandidate(
+                context,
+                Double.longBitsToDouble(prefs(context).getLong("fixLat", 0L)),
+                Double.longBitsToDouble(prefs(context).getLong("fixLng", 0L)),
+                now
+            );
+        }
         ParkingMonitorPlugin current = plugin;
         if (current != null && resumed) current.emit("decision", data);
     }
@@ -324,6 +332,7 @@ public final class ParkingHub {
             if (!replace) return;
             json.put("lat", loc.getLatitude());
             json.put("lng", loc.getLongitude());
+            rememberStopCandidate(context, loc.getLatitude(), loc.getLongitude(), detectedAt);
             if (loc.hasAccuracy()) json.put("accuracy", loc.getAccuracy());
             json.put("t", loc.getTime());
             if (loc.hasSpeed()) json.put("speed", loc.getSpeed());
@@ -460,11 +469,58 @@ public final class ParkingHub {
         prefs(context).edit().putString("samples", kept.toString()).apply();
         ParkingMonitorPlugin current = plugin;
         if (current != null) current.emit("sample", sampleObject(loc));
-        if (!loc.hasSpeed()) return;
-        float speed = loc.getSpeed();
+        Float speed = motionSpeed(context, loc);
+        rememberFix(context, loc);
+        if (speed == null) return;
         if (speed >= 2.5f) onRideStarted(context);
         else if (speed <= 0.7f) onMotion(context, false);
         else onMotion(context, true);
+    }
+
+    /** Speed is often missing once the vehicle is still. Infer it from the last fix. */
+    private static Float motionSpeed(Context context, android.location.Location loc) {
+        if (loc.hasSpeed() && loc.getSpeed() >= 0f) return loc.getSpeed();
+        SharedPreferences store = prefs(context);
+        if (!store.contains("fixLat")) return null;
+        float[] distance = new float[1];
+        android.location.Location.distanceBetween(
+            Double.longBitsToDouble(store.getLong("fixLat", 0L)),
+            Double.longBitsToDouble(store.getLong("fixLng", 0L)),
+            loc.getLatitude(),
+            loc.getLongitude(),
+            distance
+        );
+        long elapsed = loc.getTime() - store.getLong("fixAt", 0L);
+        if (elapsed < 5000L) return null;
+        return distance[0] / (elapsed / 1000f);
+    }
+
+    private static void rememberFix(Context context, android.location.Location loc) {
+        prefs(context).edit()
+            .putLong("fixLat", Double.doubleToRawLongBits(loc.getLatitude()))
+            .putLong("fixLng", Double.doubleToRawLongBits(loc.getLongitude()))
+            .putLong("fixAt", loc.getTime())
+            .apply();
+    }
+
+    static void rememberStopCandidate(Context context, double lat, double lng, long detectedAt) {
+        prefs(context).edit()
+            .putLong("stopAt", detectedAt)
+            .putLong("stopLat", Double.doubleToRawLongBits(lat))
+            .putLong("stopLng", Double.doubleToRawLongBits(lng))
+            .apply();
+    }
+
+    static JSObject recentStop(Context context) {
+        SharedPreferences store = prefs(context);
+        long at = store.getLong("stopAt", 0L);
+        if (at <= 0L || System.currentTimeMillis() - at > 30L * 60L * 1000L) return null;
+        if (!store.contains("stopLat") || !store.contains("stopLng")) return null;
+        JSObject stop = new JSObject();
+        stop.put("lat", Double.longBitsToDouble(store.getLong("stopLat", 0L)));
+        stop.put("lng", Double.longBitsToDouble(store.getLong("stopLng", 0L)));
+        stop.put("detectedAt", at);
+        return stop;
     }
 
     private static JSONObject sampleJson(android.location.Location loc) {

@@ -4,9 +4,14 @@ import {
   CAR_PROMPT_TEXT,
   PARK_REMIND_MS,
   ARRIVAL_CLEAR_METERS,
+  ARRIVAL_LEAVE_METERS,
+  ARRIVAL_COOLDOWN_MS,
+  ARRIVAL_LEAVE_HOLD_MS,
   createTransitionTracker,
   createStopCapture,
-  shouldOfferArrivalClear,
+  stepArrivalWatch,
+  snoozeArrivalWatch,
+  isFreshStop,
   trailShouldRun,
   samplePolicy,
 } from '../js/activity-transition.js';
@@ -94,14 +99,65 @@ describe('riding again cancels the wait', () => {
   });
 });
 
-describe('clear the card after navigating back', () => {
-  test('offers once the phone is beside the saved spot', () => {
-    assert.equal(ARRIVAL_CLEAR_METERS, 40);
-    assert.equal(shouldOfferArrivalClear({ navActive: true, meters: 18, alreadyOffered: false }), true);
-    assert.equal(shouldOfferArrivalClear({ navActive: true, meters: 40, alreadyOffered: false }), true);
-    assert.equal(shouldOfferArrivalClear({ navActive: true, meters: 80, alreadyOffered: false }), false);
-    assert.equal(shouldOfferArrivalClear({ navActive: false, meters: 10, alreadyOffered: false }), false);
-    assert.equal(shouldOfferArrivalClear({ navActive: true, meters: 10, alreadyOffered: true }), false);
+describe('clear the card only after leaving and coming back', () => {
+  const savedAt = T0;
+
+  test('standing on the spot just after saving asks nothing', () => {
+    const first = stepArrivalWatch(
+      { id: 'pin', since: savedAt, left: false },
+      { meters: 8, now: savedAt + 60 * 1000 },
+    );
+    assert.equal(first.offer, false);
+    assert.equal(first.watch.left, false);
+  });
+
+  test('a short jump outside does not count as leaving', () => {
+    const stepped = stepArrivalWatch(
+      { id: 'pin', since: savedAt, left: false },
+      { meters: ARRIVAL_LEAVE_METERS + 5, now: savedAt + 10 * 1000 },
+    );
+    assert.equal(stepped.watch.left, false);
+    assert.equal(stepped.offer, false);
+  });
+
+  test('coming back asks only after a real departure and the cooldown', () => {
+    let watch = { id: 'pin', since: savedAt, left: false, outsideSince: 0, snoozed: false, prompted: false };
+    const leftAt = savedAt + 4 * 60 * 1000;
+    watch = stepArrivalWatch(watch, { meters: 120, now: leftAt }).watch;
+    watch = stepArrivalWatch(watch, {
+      meters: 120,
+      now: leftAt + ARRIVAL_LEAVE_HOLD_MS,
+    }).watch;
+    assert.equal(watch.left, true);
+    const tooSoon = stepArrivalWatch(watch, { meters: 10, now: savedAt + 2 * 60 * 1000 });
+    assert.equal(tooSoon.offer, false);
+    const back = stepArrivalWatch(watch, { meters: ARRIVAL_CLEAR_METERS, now: savedAt + ARRIVAL_COOLDOWN_MS + 5 * 60 * 1000 });
+    assert.equal(back.offer, true);
+    const again = stepArrivalWatch(back.watch, { meters: 10, now: savedAt + ARRIVAL_COOLDOWN_MS + 6 * 60 * 1000 });
+    assert.equal(again.offer, false);
+  });
+
+  test('先留著 stays quiet until the phone leaves and returns', () => {
+    const shown = {
+      id: 'pin',
+      since: savedAt,
+      left: true,
+      outsideSince: 0,
+      snoozed: false,
+      prompted: true,
+    };
+    const stayed = snoozeArrivalWatch(shown);
+    const still = stepArrivalWatch(stayed, { meters: 12, now: savedAt + 10 * 60 * 1000 });
+    assert.equal(still.offer, false);
+    const away = stepArrivalWatch(still.watch, { meters: 100, now: savedAt + 11 * 60 * 1000 }).watch;
+    const gone = stepArrivalWatch(away, { meters: 100, now: savedAt + 11 * 60 * 1000 + ARRIVAL_LEAVE_HOLD_MS }).watch;
+    const returned = stepArrivalWatch(gone, { meters: 15, now: savedAt + 20 * 60 * 1000 });
+    assert.equal(returned.offer, true);
+  });
+
+  test('a stop candidate is fresh for 30 minutes', () => {
+    assert.equal(isFreshStop(T0, T0 + 20 * 60 * 1000), true);
+    assert.equal(isFreshStop(T0, T0 + 31 * 60 * 1000), false);
   });
 });
 

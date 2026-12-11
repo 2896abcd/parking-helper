@@ -15,9 +15,6 @@ export const PERMIT_ROWS = Object.freeze([
 
 export const PERMIT_OK = '✅ 已全部允許';
 
-/** The settings reminder removed when the live list replaced the static note. */
-export const PERMIT_PROMPT = '請允許位置、一律允許位置、身體活動、通知、彈出通知和全螢幕通知，並不要讓電池限制這個 App。否則鎖屏後問不到。';
-
 export function summarizePermits(status) {
   const source = status || {};
   const items = PERMIT_ROWS.map((row) => ({
@@ -52,7 +49,7 @@ export function nextPermitAction(items) {
 export function permitHint(missing) {
   const labels = (missing || []).map((item) => item.label).filter(Boolean);
   if (!labels.length) return '';
-  return `${PERMIT_PROMPT}還缺：${labels.join('、')}。請到設定打開。`;
+  return `還缺：${labels.join('、')}`;
 }
 
 /** The main-screen clear control is only usable when a spot is saved. */

@@ -103,7 +103,7 @@ try {
     window.__renderPermitSummary({
       allGranted: false,
       headline: '鎖屏也能提醒',
-      hint: '請允許位置、一律允許位置、身體活動、通知、彈出通知和全螢幕通知，並不要讓電池限制這個 App。否則鎖屏後問不到。還缺：一律允許位置、彈出通知、全螢幕通知、電池不限制。請到設定打開。',
+      hint: '還缺：一律允許位置、彈出通知、全螢幕通知、電池不限制',
       items: [
         { label: '位置', granted: true },
         { label: '一律允許位置', granted: false },

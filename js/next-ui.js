@@ -12,7 +12,9 @@ import {
 import {
   createTransitionTracker,
   createStopCapture,
-  shouldOfferArrivalClear,
+  stepArrivalWatch,
+  snoozeArrivalWatch,
+  isFreshStop,
   trailShouldRun,
   samplePolicy,
 } from './activity-transition.js';
@@ -26,6 +28,8 @@ import {
 } from './meetup.js';
 
 const TRAIL_KEY = 'parking_trail';
+const WATCH_KEY = 'parking_arrival_watch';
+const RECENT_STOP_KEY = 'parking_recent_stop';
 const MEETUP_KEY = 'parking_meetup';
 const PINS_KEY = 'parking_saved_pins';
 
@@ -38,9 +42,8 @@ let openPromptId = '';
 let lastSavedDecisionId = '';
 let upgradeStartedFor = '';
 let promptState = 'closed';
-let navReturn = null;
-let arrivalOffered = false;
 let arrivalTimer = null;
+let offerEarlierPlace = false;
 let meetupScheduler = null;
 let countdownTimer = null;
 let rewindTarget = null;
@@ -329,6 +332,13 @@ function handleDecision(decision, fallbackPos) {
   const fromDecision = sampleFromDecision(decision);
   if (fromPos) stopCapture.offer(fromPos, Date.now());
   if (fromDecision) stopCapture.offer(fromDecision, Date.now());
+  if (decision.lat != null && decision.lng != null && (decision.type === 'rest' || decision.type === 'prompt')) {
+    noteRecentStop({
+      lat: decision.lat,
+      lng: decision.lng,
+      detectedAt: detectedAt,
+    });
+  }
   if (decision.type === 'prompt') openCarPrompt();
   if (!nativeMonitor && starting) upgradeStopFix();
   syncWebProbe();
@@ -622,6 +632,9 @@ async function reverseName(lat, lng) {
 
 async function onPinSaved(saved, pos) {
   renderPinCard();
+  if (saved && saved.pin_source !== 'stop' && saved.pin_source !== 'rewind') offerEarlierPlace = true;
+  armArrivalWatch(saved);
+  renderRecentStop();
   const accuracy = pos && pos.coords ? pos.coords.accuracy : null;
   applyFixAccuracy(accuracy);
   if (isWeakFix(accuracy)) {
@@ -834,10 +847,11 @@ function renderPermitSummary(summary) {
   card.classList.remove('hidden');
   card.classList.toggle('is-ready', summary.allGranted);
   if (title) title.textContent = summary.headline;
-  list.innerHTML = summary.items.map((item) => (
+  const rows = summary.allGranted ? summary.items : summary.items.filter((item) => !item.granted);
+  list.innerHTML = rows.map((item) => (
     `<li class="${item.granted ? 'is-on' : 'is-off'}">${item.granted ? '✅' : '❌'} ${item.label}</li>`
   )).join('');
-  if (hint) hint.textContent = summary.hint || '';
+  if (hint) hint.textContent = summary.allGranted ? '' : (summary.hint || '');
   if (button) button.classList.toggle('hidden', summary.allGranted);
 }
 
@@ -959,8 +973,13 @@ function openClearPin(reason) {
 }
 
 function closeClearPin() {
+  const title = $('clear-pin-title');
+  const arrived = title && (title.textContent || '').indexOf('已到停車位置') === 0;
   const modal = $('clear-pin-modal');
   if (modal) modal.classList.add('hidden');
+  if (!arrived) return;
+  const watch = loadWatch();
+  if (watch) saveWatch(snoozeArrivalWatch(watch));
 }
 
 function clearActivePin() {
@@ -973,8 +992,7 @@ function clearActivePin() {
     showToast('清掉失敗，請再試一次', 'error');
     return;
   }
-  navReturn = null;
-  arrivalOffered = false;
+  localStorage.removeItem(WATCH_KEY);
   if (arrivalTimer) {
     clearInterval(arrivalTimer);
     arrivalTimer = null;
@@ -988,21 +1006,146 @@ function clearActivePin() {
   showToast('已清掉這筆停車紀錄', 'success');
 }
 
+function loadWatch() {
+  const data = loadJson(WATCH_KEY, null);
+  if (!data || typeof data !== 'object' || !data.id) return null;
+  return data;
+}
+
+function saveWatch(watch) {
+  if (!watch) {
+    localStorage.removeItem(WATCH_KEY);
+    return;
+  }
+  localStorage.setItem(WATCH_KEY, JSON.stringify(watch));
+}
+
+function armArrivalWatch(record) {
+  if (!record || !record.id) return;
+  const existing = loadWatch();
+  if (!existing || existing.id !== record.id) {
+    saveWatch({
+      id: record.id,
+      since: Number(record.parked_at) || Date.now(),
+      left: false,
+      outsideSince: 0,
+      snoozed: false,
+      prompted: false,
+    });
+  }
+  if (!arrivalTimer) arrivalTimer = setInterval(checkArrival, 15000);
+  checkArrival();
+}
+
+function noteArrivalFix(lat, lng) {
+  const watch = loadWatch();
+  const active = window.STATE && window.STATE.currentRecord;
+  if (!watch || !active || watch.id !== active.id || !hasCoords(active) || typeof haversineMeters !== 'function') return;
+  const meters = haversineMeters(lat, lng, Number(active.latitude), Number(active.longitude));
+  const stepped = stepArrivalWatch(watch, { meters, now: Date.now() });
+  saveWatch(stepped.watch);
+  if (stepped.offer) openClearPin('arrived');
+}
+
 function checkArrival() {
-  if (!navReturn || arrivalOffered || !navigator.geolocation || typeof haversineMeters !== 'function') return;
+  if (!navigator.geolocation) return;
+  const watch = loadWatch();
+  const active = window.STATE && window.STATE.currentRecord;
+  if (!watch || !active || watch.id !== active.id || !hasCoords(active)) return;
   navigator.geolocation.getCurrentPosition((pos) => {
-    if (!navReturn || arrivalOffered) return;
-    const meters = haversineMeters(
-      pos.coords.latitude,
-      pos.coords.longitude,
-      navReturn.lat,
-      navReturn.lng,
-    );
-    if (shouldOfferArrivalClear({ navActive: true, meters, alreadyOffered: arrivalOffered })) {
-      arrivalOffered = true;
-      openClearPin('arrived');
-    }
+    noteArrivalFix(pos.coords.latitude, pos.coords.longitude);
   }, () => {}, { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 });
+}
+
+function freshStop() {
+  const data = loadJson(RECENT_STOP_KEY, null);
+  if (!data || !isFreshStop(data.detectedAt, Date.now())) return null;
+  const lat = Number(data.lat);
+  const lng = Number(data.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return { lat, lng, detectedAt: Number(data.detectedAt) };
+}
+
+function noteRecentStop(stop) {
+  if (!stop || !isFreshStop(stop.detectedAt, Date.now())) return;
+  const lat = Number(stop.lat);
+  const lng = Number(stop.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  localStorage.setItem(RECENT_STOP_KEY, JSON.stringify({
+    lat,
+    lng,
+    detectedAt: Number(stop.detectedAt),
+  }));
+  renderRecentStop();
+}
+
+function renderRecentStop() {
+  const card = $('recent-stop');
+  if (!card) return;
+  const stop = freshStop();
+  const active = window.STATE && window.STATE.currentRecord;
+  const sameSpot = stop && active && hasCoords(active) && typeof haversineMeters === 'function'
+    && haversineMeters(stop.lat, stop.lng, Number(active.latitude), Number(active.longitude)) <= 40;
+  const showStop = !!stop && !sameSpot;
+  const show = showStop || offerEarlierPlace;
+  card.classList.toggle('hidden', !show);
+  const label = $('recent-stop-label');
+  const button = $('btn-use-stop');
+  if (label) {
+    label.textContent = showStop
+      ? `${formatClock(stop.detectedAt)} 停下。要改記成這個地方嗎？`
+      : '要改記成更早的位置嗎？';
+  }
+  if (button) button.classList.toggle('hidden', !showStop);
+}
+
+function placeFrom(lat, lng) {
+  return { coords: { latitude: lat, longitude: lng, accuracy: 25, speed: 0 } };
+}
+
+async function usePlace(lat, lng, source) {
+  const active = window.STATE && window.STATE.currentRecord;
+  if (active && typeof patchRecord === 'function') {
+    try {
+      patchRecord(active.id, { latitude: lat, longitude: lng, address: '', pin_source: source });
+    } catch (err) {
+      showToast('改記失敗，請再試一次', 'error');
+      return;
+    }
+    active.latitude = lat;
+    active.longitude = lng;
+    active.pin_source = source;
+    offerEarlierPlace = false;
+    renderPinCard();
+    renderRecentStop();
+    showToast(source === 'stop' ? '已改成剛才停下的位置' : '已改成時間回推位置', 'success');
+    return;
+  }
+  offerEarlierPlace = false;
+  await parkHere({ isPinOptions: true, source, position: placeFrom(lat, lng) });
+}
+
+function useRewindPlace(minutes) {
+  const found = lookupMinutesAgo(loadTrail(), minutes, Date.now());
+  if (!found) {
+    showToast('這段時間沒有記錄。行程中開著這個畫面才會每分鐘記一次。', 'info', 3600);
+    return;
+  }
+  onRewind(minutes);
+  usePlace(found.lat, found.lng, 'rewind');
+}
+
+async function refreshRecentStop() {
+  const monitor = attachNative();
+  if (monitor && typeof monitor.getRecentStop === 'function') {
+    try {
+      const stop = await monitor.getRecentStop();
+      if (stop && stop.detectedAt) noteRecentStop(stop);
+    } catch (err) {
+      console.warn('recent stop', err);
+    }
+  }
+  renderRecentStop();
 }
 
 async function openLaunchParking() {
@@ -1025,12 +1168,14 @@ async function setupNative() {
     nativeMonitor.addListener('resume', () => {
       refreshPermitFromNative();
       openLaunchParking();
+      refreshRecentStop();
     });
     await refreshPermitFromNative();
     nativeMonitor.addListener('sample', (sample) => {
       const pos = positionFrom(sample);
       if (!pos) return;
       rememberSample(pos, Number(sample.t) || Date.now());
+      noteArrivalFix(Number(sample.lat), Number(sample.lng));
       if (sample.accuracy != null) applyFixAccuracy(sample.accuracy);
     });
     nativeMonitor.addListener('decision', (decision) => {
@@ -1043,6 +1188,7 @@ async function setupNative() {
     const pending = await nativeMonitor.consumeDecision();
     if (pending && pending.type) handleDecision(pending, null);
     await openLaunchParking();
+    await refreshRecentStop();
   } catch (err) {
     console.warn('native monitor unavailable', err);
   }
@@ -1070,6 +1216,9 @@ function bindMeetupScheduler() {
 export function startParkingNext() {
   revealPermitCard();
   renderPinCard();
+  const activePin = window.STATE && window.STATE.currentRecord;
+  if (activePin) armArrivalWatch(activePin);
+  renderRecentStop();
   renderMeetup();
   renderPinList();
   adoptMeetupFromRecord();
@@ -1079,10 +1228,7 @@ export function startParkingNext() {
   $('btn-nav-back').addEventListener('click', () => {
     const active = window.STATE && window.STATE.currentRecord;
     if (!active || !hasCoords(active)) return;
-    navReturn = { lat: Number(active.latitude), lng: Number(active.longitude) };
-    arrivalOffered = false;
-    if (!arrivalTimer) arrivalTimer = setInterval(checkArrival, 15000);
-    checkArrival();
+    armArrivalWatch(active);
     openGoogleNav(Number(active.latitude), Number(active.longitude));
   });
   $('btn-clear-pin').addEventListener('click', () => openClearPin('manual'));
@@ -1097,7 +1243,17 @@ export function startParkingNext() {
   if (permit) permit.addEventListener('click', () => { askPermits(); });
   $('btn-save-slot').addEventListener('click', saveInlineSlot);
   document.querySelectorAll('.rewind-btn').forEach((button) => {
+    if (button.hasAttribute('data-use-min')) return;
     button.addEventListener('click', () => onRewind(Number(button.getAttribute('data-min'))));
+  });
+  document.querySelectorAll('[data-use-min]').forEach((button) => {
+    button.addEventListener('click', () => useRewindPlace(Number(button.getAttribute('data-use-min'))));
+  });
+  const useStop = $('btn-use-stop');
+  if (useStop) useStop.addEventListener('click', () => {
+    const stop = freshStop();
+    if (!stop) return;
+    usePlace(stop.lat, stop.lng, 'stop');
   });
   const rewindCustom = $('btn-rewind-custom');
   if (rewindCustom) rewindCustom.addEventListener('click', onRewindCustom);

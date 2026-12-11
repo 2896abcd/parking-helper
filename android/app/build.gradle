@@ -7,8 +7,8 @@ android {
         applicationId "com.parkinghelper.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "12.12"
+        versionCode 7
+        versionName "12.13"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -68,8 +68,8 @@ tasks.register('verifyWebAssets') {
         def indexText = index.exists() ? index.getText('UTF-8') : ''
         def permitsText = permits.exists() ? permits.getText('UTF-8') : ''
         def nextText = nextUi.exists() ? nextUi.getText('UTF-8') : ''
-        if (!indexText.contains('清除記錄') || !indexText.contains('12.12-popup') || !indexText.contains('時間回推位置') || !indexText.contains('停下約 3 分鐘') || !indexText.contains('>記住<')) {
-            throw new GradleException('Stale web assets: index.html is missing the pop-up reminder build.')
+        if (!indexText.contains('清除記錄') || !indexText.contains('12.13-return') || !indexText.contains('時間回推位置') || !indexText.contains('停下約 3 分鐘') || !indexText.contains('剛才停下的位置') || !indexText.contains('>記住<')) {
+            throw new GradleException('Stale web assets: index.html is missing the 12.13 return build.')
         }
         if (indexText.contains('停下約 2 分鐘')) {
             throw new GradleException('Stale web assets: index.html still says 停下約 2 分鐘.')
@@ -77,8 +77,8 @@ tasks.register('verifyWebAssets') {
         if (!nextText.contains('請輸入 1 到 120 的整數')) {
             throw new GradleException('Stale web assets: js/next-ui.js is missing the custom minute prompt.')
         }
-        if (!permitsText.contains('已全部允許') || !permitsText.contains('彈出通知') || !permitsText.contains('全螢幕通知') || !permitsText.contains('否則鎖屏後問不到')) {
-            throw new GradleException('Stale web assets: js/permits.js is missing the permission prompt.')
+        if (!permitsText.contains('已全部允許') || !permitsText.contains('彈出通知') || !permitsText.contains('全螢幕通知') || !permitsText.contains('還缺：')) {
+            throw new GradleException('Stale web assets: js/permits.js is missing the missing-permission list.')
         }
     }
 }

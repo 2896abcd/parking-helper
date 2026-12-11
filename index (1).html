@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-TW" translate="no" data-build="12.12-popup">
+<html lang="zh-TW" translate="no" data-build="12.13-return">
 <head>
   <meta charset="UTF-8" />
   <meta name="google" content="notranslate" />
@@ -63,7 +63,7 @@
         <section id="permit-card" class="block hidden">
           <h2 id="permit-title">鎖屏也能提醒</h2>
           <ul id="permit-list" class="permit-list"></ul>
-          <p id="permit-hint" class="block-note">請允許位置、一律允許位置、身體活動、通知、彈出通知和全螢幕通知，並不要讓電池限制這個 App。否則鎖屏後問不到。</p>
+          <p id="permit-hint" class="block-note"></p>
           <button type="button" id="btn-permit" class="btn btn-primary btn-full">允許缺少的項目</button>
         </section>
 
@@ -76,6 +76,19 @@
           <p id="pin-card-place" class="pin-card-place"></p>
           <button type="button" id="btn-nav-back" class="btn btn-primary btn-full">導航回去</button>
           <button type="button" id="btn-clear-pin" class="btn btn-secondary btn-full">已取車</button>
+        </section>
+
+        <section id="recent-stop" class="block hidden">
+          <h2>剛才停下的位置</h2>
+          <p id="recent-stop-label" class="block-note">要改記成更早的位置嗎？</p>
+          <button type="button" id="btn-use-stop" class="btn btn-primary btn-full hidden">改用這個位置</button>
+          <p class="block-note">或選時間回推位置</p>
+          <div class="rewind-row">
+            <button type="button" class="rewind-btn" data-use-min="5">5分前</button>
+            <button type="button" class="rewind-btn" data-use-min="10">10分前</button>
+            <button type="button" class="rewind-btn" data-use-min="15">15分前</button>
+            <button type="button" class="rewind-btn" data-use-min="30">30分前</button>
+          </div>
         </section>
 
         <section id="indoor-slot" class="block hidden">

@@ -34,6 +34,9 @@ public class ParkingLocationService extends Service {
     static final String CHANNEL_PIN = "pin";
     /** New id. Android will not raise the importance of the old "pin" channel. */
     static final String CHANNEL_ALERT = "park-popup";
+    /** Shown when the pop-up channel is off, so the question still reaches the shade. */
+    static final String CHANNEL_NOTICE = "park-notice";
+    static final int NOTICE_NOTIFICATION = 45;
     static final long IDLE_STOP_MS = 3 * 60 * 1000L;
     private static final long[] ALERT_VIBRATION = new long[] { 0, 280, 160, 280 };
 
@@ -80,18 +83,25 @@ public class ParkingLocationService extends Service {
             manager.notify(PIN_NOTIFICATION, quiet.build());
             return;
         }
+        if (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled()) {
+            ParkingLog.event(context, "reminder-no-permission", "notifications");
+            return;
+        }
         ensureAlertChannel(context);
+        ensureNoticeChannel(context);
+        boolean headsUp = headsUpEnabled(context);
         boolean locked = screenLockedOrOff(context);
-        boolean full = locked && canUseFullScreen(context);
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ALERT)
+        boolean full = headsUp && locked && canUseFullScreen(context);
+        String channel = headsUp ? CHANNEL_ALERT : CHANNEL_NOTICE;
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle("要記住停車位置嗎？")
             .setContentText("按下「記」會存剛停下的位置。點一下可打開這次停車。")
             .setContentIntent(openAppIntent(context, data))
             .addAction(0, "記", actionIntent(context, "com.parkinghelper.app.PIN_YES"))
             .addAction(0, "不用", actionIntent(context, "com.parkinghelper.app.PIN_NO"))
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(headsUp ? NotificationCompat.PRIORITY_MAX : NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setVibrate(ALERT_VIBRATION)
@@ -100,10 +110,12 @@ public class ParkingLocationService extends Service {
         if (full) {
             builder.setFullScreenIntent(askScreenIntent(context, data), true);
             ParkingLog.event(context, "reminder-fullscreen", data.getString("id", ""));
-        } else {
+        } else if (headsUp) {
             ParkingLog.event(context, locked ? "reminder-locked-banner" : "reminder-notification", data.getString("id", ""));
+        } else {
+            ParkingLog.event(context, "reminder-plain", data.getString("id", ""));
         }
-        manager.notify(ALERT_NOTIFICATION, builder.build());
+        manager.notify(headsUp ? ALERT_NOTIFICATION : NOTICE_NOTIFICATION, builder.build());
     }
 
     static void cancelPinNotification(Context context) {
@@ -111,6 +123,7 @@ public class ParkingLocationService extends Service {
         if (manager == null) return;
         manager.cancel(PIN_NOTIFICATION);
         manager.cancel(ALERT_NOTIFICATION);
+        manager.cancel(NOTICE_NOTIFICATION);
     }
 
     static boolean headsUpEnabled(Context context) {
@@ -290,5 +303,26 @@ public class ParkingLocationService extends Service {
         if (manager.getNotificationChannel(CHANNEL_PIN) != null) {
             manager.deleteNotificationChannel(CHANNEL_PIN);
         }
+    }
+
+    static void ensureNoticeChannel(Context context) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager manager = (NotificationManager) context.getSystemService(NOTIFICATION_SERVICE);
+        if (manager == null || manager.getNotificationChannel(CHANNEL_NOTICE) != null) return;
+        NotificationChannel notice = new NotificationChannel(
+            CHANNEL_NOTICE,
+            "停車詢問",
+            NotificationManager.IMPORTANCE_DEFAULT
+        );
+        notice.setDescription("彈出通知沒開時，停下約 3 分鐘後仍會出現在通知欄。");
+        notice.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        notice.setSound(
+            android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION),
+            new android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+        );
+        manager.createNotificationChannel(notice);
     }
 }
